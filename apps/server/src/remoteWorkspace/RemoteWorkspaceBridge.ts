@@ -61,6 +61,20 @@ export class RemoteWorkspaceBridge extends Context.Service<
 
 const REMOTE_OP_PATH = "/api/remote-workspace/op";
 
+function encodeJsonBody(value: Record<string, unknown>): string {
+  return JSON.stringify(value);
+}
+
+function parseJsonBody<T>(
+  text: string,
+): { readonly ok: true; readonly value: T } | { readonly ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) as T };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function normalizeBaseUrl(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim());
@@ -104,7 +118,7 @@ const make = Effect.gen(function* () {
     const request = HttpClientRequest.post(`${target.httpBaseUrl}${REMOTE_OP_PATH}`).pipe(
       HttpClientRequest.setHeader("authorization", `Bearer ${target.bearerToken}`),
       HttpClientRequest.setHeader("content-type", "application/json"),
-      HttpClientRequest.bodyText(JSON.stringify({ ...payload, cwd: target.cwd })),
+      HttpClientRequest.bodyText(encodeJsonBody({ ...payload, cwd: target.cwd })),
     );
     const response = yield* httpClient.execute(request).pipe(
       Effect.timeoutOption(Duration.millis(timeoutMs)),
@@ -137,24 +151,26 @@ const make = Effect.gen(function* () {
     );
     if (response.status >= 400) {
       let reason = `Remote workspace returned HTTP ${response.status}.`;
-      try {
-        const parsed = JSON.parse(text) as { error?: string };
-        if (typeof parsed.error === "string" && parsed.error.length > 0) {
-          reason = parsed.error;
-        }
-      } catch {
-        if (text.trim().length > 0) reason = text.trim().slice(0, 400);
+      const parsedError = parseJsonBody<{ error?: string }>(text);
+      if (
+        parsedError.ok &&
+        typeof parsedError.value.error === "string" &&
+        parsedError.value.error.length > 0
+      ) {
+        reason = parsedError.value.error;
+      } else if (text.trim().length > 0) {
+        reason = text.trim().slice(0, 400);
       }
       return yield* new RemoteWorkspaceError({ operation, reason });
     }
-    try {
-      return JSON.parse(text) as T;
-    } catch {
+    const parsed = parseJsonBody<T>(text);
+    if (!parsed.ok) {
       return yield* new RemoteWorkspaceError({
         operation,
         reason: "Remote workspace returned invalid JSON.",
       });
     }
+    return parsed.value;
   });
 
   return RemoteWorkspaceBridge.of({

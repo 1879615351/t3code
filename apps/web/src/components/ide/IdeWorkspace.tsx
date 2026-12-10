@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -36,6 +37,7 @@ import { Kbd } from "~/components/ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -54,8 +56,10 @@ import { isElectron } from "~/env";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readProjects } from "~/state/entities";
 import { useEnvironmentPresentation } from "~/state/presentation";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { projectEnvironment } from "~/state/projects";
 import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
 import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
@@ -201,6 +205,7 @@ function IdeEnvironmentStatusPill(props: {
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const { handleNewThread } = useHandleNewThread();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const remoteBridgeOverride = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
   const preparedConnection = usePreparedConnection(props.environmentId);
@@ -253,10 +258,10 @@ function IdeEnvironmentStatusPill(props: {
     label,
   ]);
 
-  const enableLocalAgent = () => {
+  const enableLocalAgent = async () => {
     if (!primaryEnvironmentId) return;
     if (remoteHttpBaseUrl && bearerToken) {
-      void runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerTarget, {
+      await runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerTarget, {
         environmentId: primaryEnvironmentId,
         input: {
           targetId: ideWorkspaceKey(props.environmentId, props.cwd),
@@ -267,18 +272,38 @@ function IdeEnvironmentStatusPill(props: {
         },
       });
     }
-    useIdeWorkspaceStore.getState().setRemoteBridgeOverride({
+    const store = useIdeWorkspaceStore.getState();
+    store.setRemoteBridgeOverride({
       environmentId: props.environmentId,
       cwd: props.cwd,
       projectName: props.projectName,
       label,
     });
+    store.setMode("ide");
+
+    const existingLocalProject = readProjects().find(
+      (project) => project.environmentId === primaryEnvironmentId,
+    );
+    let targetProjectId = existingLocalProject?.id ?? null;
+    if (targetProjectId === null) {
+      const ensured = await runAtomCommand(appAtomRegistry, projectEnvironment.openScratch, {
+        environmentId: primaryEnvironmentId,
+        input: {},
+      });
+      if (ensured._tag === "Success") {
+        targetProjectId = ensured.value.id;
+      }
+    }
+    if (targetProjectId !== null) {
+      await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));
+    } else {
+      await navigate({ to: "/" });
+    }
     toastManager.add({
       type: "success",
       title: gt`Local Agent linked to ${{ label }}`,
-      description: gt`Select or start any local thread to chat with your local agent while this remote SSH IDE stays open.`,
+      description: gt`You can now pick any local agent/model to work on this remote SSH workspace.`,
     });
-    void navigate({ to: "/" });
   };
 
   return (
@@ -357,7 +382,7 @@ function IdeEnvironmentStatusPill(props: {
                   size="micro"
                   variant="default"
                   className="w-full"
-                  onClick={enableLocalAgent}
+                  onClick={() => void enableLocalAgent()}
                 >
                   <LaptopIcon className="size-3" />
                   <T>Use Local Agent on this SSH workspace</T>
@@ -394,7 +419,7 @@ function IdeEnvironmentStatusPill(props: {
           <button
             type="button"
             className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            onClick={enableLocalAgent}
+            onClick={() => void enableLocalAgent()}
           >
             <LaptopIcon className="size-3" />
             <span>

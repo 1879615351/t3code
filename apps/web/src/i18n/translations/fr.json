@@ -13173,7 +13173,7 @@
   "1aca617d7bf65114": "Remote",
   "9d05421baf6e6d4b": "Local",
   "f1077fa69654d064": ["Local Agent linked to ", ["label"]],
-  "1eb1349a69b9df75": "Select or start any local thread to chat with your local agent while this remote SSH IDE stays open.",
+  "2bd26b5e0f334ab5": "You can now pick any local agent/model to work on this remote SSH workspace.",
   "c5f6efe292fe7cc7": "Detach remote IDE from local agent",
   "1ac91b484ff9d52e": "Toggle Problems panel",
   "746805034a2074c6": "Hide inline Git blame",

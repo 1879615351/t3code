@@ -1,5 +1,4 @@
 import * as NodeModule from "node:module";
-import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
 import { LspError, type LspInstallProgress, type LspServerKey } from "@t3tools/contracts";
@@ -159,16 +158,27 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
     if (!(yield* fs.exists(binaryPath).pipe(Effect.orElseSucceed(() => false)))) {
       return null;
     }
+    const baseName = path.basename(binaryPath).toLowerCase();
     const isJsScript = /\.(?:c|m)?js$/iu.test(binaryPath);
-    const result = yield* runCapture(
-      isJsScript ? process.execPath : binaryPath,
-      isJsScript
-        ? NodeSea.isSea()
-          ? ["__exec-js", binaryPath, "--version"]
-          : [binaryPath, "--version"]
-        : ["--version"],
-      VERSION_TIMEOUT,
-    ).pipe(Effect.orElseSucceed(() => null));
+    if (isJsScript || baseName.includes("pyright-langserver")) {
+      // basedpyright-langserver rejects --version without an LSP transport flag (--stdio).
+      const pkgPath = path.join(path.dirname(binaryPath), "package.json");
+      const version = yield* fs.readFileString(pkgPath).pipe(
+        Effect.map((raw) => {
+          try {
+            const parsed = JSON.parse(raw) as { version?: unknown };
+            return typeof parsed.version === "string" ? parsed.version : null;
+          } catch {
+            return null;
+          }
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+      return { binaryPath, version };
+    }
+    const result = yield* runCapture(binaryPath, ["--version"], VERSION_TIMEOUT).pipe(
+      Effect.orElseSucceed(() => null),
+    );
     if (result === null || result.exitCode !== 0) return null;
     return {
       binaryPath,

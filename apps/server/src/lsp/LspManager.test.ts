@@ -123,7 +123,7 @@ describe("LspManager", () => {
             KnownWorkspaces.KnownWorkspaces,
             KnownWorkspaces.KnownWorkspaces.of({
               contains: () => Effect.succeed(false),
-              roots: Effect.succeed([]),
+              assertContains: () => Effect.void,
             }),
           );
           const lspLayer = LspManager.layerWithoutDependencies.pipe(

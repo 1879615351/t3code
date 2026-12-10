@@ -33,6 +33,17 @@ function inferLspLanguage(filePath: string): LspLanguageId | null {
   return null;
 }
 
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 const jsonResponse = (body: unknown, status = 200) =>
   HttpServerResponse.text(JSON.stringify(body), {
     status,
@@ -74,10 +85,8 @@ export const layerRemoteWorkspaceRoute = HttpRouter.add(
     }
 
     const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
-    let body: Record<string, unknown>;
-    try {
-      body = JSON.parse(rawBody) as Record<string, unknown>;
-    } catch {
+    const body = parseJsonObject(rawBody);
+    if (body === null) {
       return jsonResponse({ error: "Invalid JSON body." }, 400);
     }
 

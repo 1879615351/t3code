@@ -12210,6 +12210,20 @@
   "c82c2e3732669c2f": "첨부 파일은 메시지당 합계 10MB까지 가능합니다.",
   "b8fa79bd3694a4d5": "이 파일은 첨부할 수 없습니다. 이미지는 PNG, JPEG, GIF 또는 WebP여야 합니다.",
   "4ac4425e9c5460e8": "이 항목을 불러올 수 없습니다.",
+  "84eb8d074fb33b26": "Filter rows…",
+  "ee7a0bdb53a17f52": "Unable to load image preview.",
+  "c463de37a5e25746": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " / ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " rows"
+  ],
   "41ecf3db4c8c7f99": "Commit failed. Check the repository state and try again.",
   "1eec8959b2f971d9": "Committed and pushed",
   "926092d574cb303a": "Changes committed",
@@ -12485,6 +12499,12 @@
   "31fe56028ff07bc8": "View diff",
   "968fa489b2c493e0": "Explain",
   "1186d03f55289162": "This file is too large to edit here; it is shown in part, read-only.",
+  "2ecbb2d9312b44b7": "CSV / TSV Preview",
+  "ce1c91994281ac47": "Table",
+  "c317fa79a76d4963": "Source",
+  "ddde236a417ec814": "Log viewer",
+  "3e231a818d965fa0": "Following (tail -f)",
+  "52cc3bb19ba1e550": "Follow log",
   "4a969e271504bab5": "Quick fixes",
   "562d0d0b7fb0888d": "Go to definition",
   "e1f6d14e1e9ae60b": "Find references",
@@ -12513,6 +12533,11 @@
   "b4db6efc4678bb0d": "Enable format on save",
   "69c6cb9567b2b679": "Fmt: On",
   "88bdbef539f9fbf0": "Fmt: Off",
+  "37269752325a9846": "Disable word wrap (Alt+Z)",
+  "dc1a72f05793e48d": "Enable word wrap (Alt+Z)",
+  "ba9664d2f8a64749": "Wrap: On",
+  "39051e4b795c75b5": "Wrap",
+  "ef253e1ba8a5fe6d": "Reset editor font size (Cmd/Ctrl +/- to zoom)",
   "746805034a2074c6": "Hide inline Git blame",
   "4d59198ade7b0e4a": "Show inline Git blame",
   "bbc47b0b2774c73c": "Blame",

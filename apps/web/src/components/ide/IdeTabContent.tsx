@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
@@ -83,6 +83,13 @@ import {
   ideSelectionDraft,
   type IdeSelectionSource,
 } from "./ideAgentActions";
+import {
+  IdeCsvTableView,
+  IdeImagePreview,
+  isIdeCsvPath,
+  isIdeImagePath,
+  isIdeLogPath,
+} from "./IdeDataPreview";
 import { IdeLspInstallBanner } from "./IdeLspControls";
 import { shortRef } from "./idePaths";
 import { setIdeCursor } from "./ideCursorStore";
@@ -577,7 +584,17 @@ function IdeFileTab(props: {
   const showInlayHints = useIdeWorkspaceStore((state) => state.showInlayHints);
   const [editorView, setEditorView] = useState<EditorView | null>(null);
   const [selectedBlame, setSelectedBlame] = useState<IdeGitBlameLine | null>(null);
-  const file = useIdeFile(environmentId, cwd, relativePath, context.workspaceRevision);
+  const [csvTableMode, setCsvTableMode] = useState(() => isIdeCsvPath(relativePath));
+  const [followLog, setFollowLog] = useState(false);
+  const isImage = isIdeImagePath(relativePath);
+  const isCsv = isIdeCsvPath(relativePath);
+  const isLog = isIdeLogPath(relativePath);
+  const file = useIdeFile(
+    environmentId,
+    cwd,
+    isImage ? null : relativePath,
+    context.workspaceRevision,
+  );
   const headFile = useIdeFileAtRef(
     environmentId,
     cwd,
@@ -615,6 +632,29 @@ function IdeFileTab(props: {
     if (!editorView || showInlineBlame) return;
     updateGitBlameState(editorView, false, null);
   }, [editorView, showInlineBlame]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tails remote/local .log files every 2 seconds while Follow mode is enabled
+  useEffect(() => {
+    if (!isLog || !followLog) return;
+    const readAtom = projectEnvironment.readFile({
+      environmentId,
+      input: { cwd, relativePath, allowMissing: true },
+    });
+    const poll = () => {
+      appAtomRegistry.refresh(readAtom);
+      if (editorView) {
+        const endPos = editorView.state.doc.length;
+        editorView.dispatch({
+          effects: EditorView.scrollIntoView(endPos, { y: "end" }),
+        });
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 2_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isLog, followLog, environmentId, cwd, relativePath, editorView]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches LSP inlay hints for the open file and pushes them into CodeMirror decorations
   useEffect(() => {
@@ -705,6 +745,16 @@ function IdeFileTab(props: {
         finishSave();
       });
   };
+  if (isImage) {
+    return (
+      <IdeImagePreview
+        environmentId={environmentId}
+        cwd={cwd}
+        relativePath={relativePath}
+        workspaceRevision={context.workspaceRevision}
+      />
+    );
+  }
   if (file.contents === null) {
     if (file.isPending) return <TabLoading />;
     if (file.error) return <TabMessage tone="error">{file.error}</TabMessage>;
@@ -808,28 +858,71 @@ function IdeFileTab(props: {
           <T>Read-only</T>
         </ReadOnlyBanner>
       ) : null}
-      <div
-        className="min-h-0 flex-1"
-        onPointerDown={() => {
-          if (lsp.quickFixMenu) lsp.setQuickFixMenu(null);
-          if (lsp.editorContextMenu) lsp.setEditorContextMenu(null);
-        }}
-      >
-        <CodeMirrorEditor
-          cacheKey={`${workspaceKey}\u0000${tab.id}`}
-          path={relativePath}
-          contents={file.contents}
-          readOnly={!file.writable}
-          dark={context.dark}
-          reveal={reveal}
-          extensions={[selectionActions, lsp.extension, gitExtensions]}
-          onChange={handleChange}
-          onSave={handleSave}
-          onCursorChange={setIdeCursor}
-          onRevealHandled={consumeReveal}
-          onViewChange={setEditorView}
-        />
-      </div>
+      {isCsv ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>CSV / TSV Preview</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={csvTableMode ? "secondary" : "ghost"}
+              onClick={() => setCsvTableMode(true)}
+            >
+              <T>Table</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={!csvTableMode ? "secondary" : "ghost"}
+              onClick={() => setCsvTableMode(false)}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {isLog ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>Log viewer</T>
+          </span>
+          <Button
+            size="micro"
+            variant={followLog ? "secondary" : "ghost"}
+            onClick={() => setFollowLog((cur) => !cur)}
+          >
+            {followLog ? <T>Following (tail -f)</T> : <T>Follow log</T>}
+          </Button>
+        </div>
+      ) : null}
+      {isCsv && csvTableMode ? (
+        <div className="min-h-0 flex-1">
+          <IdeCsvTableView path={relativePath} contents={file.contents} />
+        </div>
+      ) : (
+        <div
+          className="min-h-0 flex-1"
+          onPointerDown={() => {
+            if (lsp.quickFixMenu) lsp.setQuickFixMenu(null);
+            if (lsp.editorContextMenu) lsp.setEditorContextMenu(null);
+          }}
+        >
+          <CodeMirrorEditor
+            cacheKey={`${workspaceKey}\u0000${tab.id}`}
+            path={relativePath}
+            contents={file.contents}
+            readOnly={!file.writable}
+            dark={context.dark}
+            reveal={reveal}
+            extensions={[selectionActions, lsp.extension, gitExtensions]}
+            onChange={handleChange}
+            onSave={handleSave}
+            onCursorChange={setIdeCursor}
+            onRevealHandled={consumeReveal}
+            onViewChange={setEditorView}
+          />
+        </div>
+      )}
       {lsp.quickFixMenu ? (
         <div
           role="menu"

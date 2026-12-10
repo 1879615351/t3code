@@ -341,6 +341,8 @@ function IdeStatusBar(props: {
   const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
   const showInlayHints = useIdeWorkspaceStore((state) => state.showInlayHints);
   const formatOnSave = useIdeWorkspaceStore((state) => state.formatOnSave);
+  const wordWrap = useIdeWorkspaceStore((state) => state.wordWrap);
+  const editorFontSize = useIdeWorkspaceStore((state) => state.editorFontSize);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const sshTarget =
     presentation?.entry.profile._tag === "Some" &&
@@ -352,7 +354,7 @@ function IdeStatusBar(props: {
   const activeLspLanguage = activePath ? lspLanguageForPath(activePath) : null;
 
   return (
-    <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
+    <div className="flex h-6 shrink-0 items-center gap-2 overflow-x-auto border-t border-border/60 px-2 text-3xs text-muted-foreground [scrollbar-width:none]">
       <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
       {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
       <IdeSystemMonitorPopover environmentId={props.environmentId} cwd={props.cwd} />
@@ -437,6 +439,26 @@ function IdeStatusBar(props: {
                 </button>
               </>
             ) : null}
+            <button
+              type="button"
+              className={cn(
+                "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+                wordWrap && "text-foreground",
+              )}
+              aria-label={wordWrap ? gt`Disable word wrap (Alt+Z)` : gt`Enable word wrap (Alt+Z)`}
+              aria-pressed={wordWrap}
+              onClick={() => useIdeWorkspaceStore.getState().toggleWordWrap()}
+            >
+              <span>{wordWrap ? gt`Wrap: On` : gt`Wrap`}</span>
+            </button>
+            <button
+              type="button"
+              className="flex cursor-pointer items-center rounded px-1 py-0.5 font-mono hover:bg-accent hover:text-foreground"
+              aria-label={gt`Reset editor font size (Cmd/Ctrl +/- to zoom)`}
+              onClick={() => useIdeWorkspaceStore.getState().setEditorFontSize(13)}
+            >
+              {editorFontSize}px
+            </button>
             <button
               type="button"
               className={cn(

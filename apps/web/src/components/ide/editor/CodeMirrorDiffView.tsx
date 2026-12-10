@@ -51,8 +51,6 @@ interface CodeMirrorDiffViewProps {
   readonly onProgressChange?: (progress: IdeDiffProgress) => void;
 }
 
-const COLLAPSE_UNCHANGED = { margin: 3, minSize: 6 };
-
 const stripWhitespace = (text: string) => text.replace(/\s+/g, "");
 const lineBreaks = (text: string) => text.split("\n").length;
 
@@ -151,7 +149,6 @@ export function CodeMirrorDiffView({ ref, ...props }: CodeMirrorDiffViewProps) {
         b: { doc: modified, extensions: modifiedExtensions },
         parent: host,
         gutter: true,
-        collapseUnchanged: COLLAPSE_UNCHANGED,
         diffConfig,
       });
       merge.dom.classList.add("h-full", "overflow-auto");
@@ -168,7 +165,6 @@ export function CodeMirrorDiffView({ ref, ...props }: CodeMirrorDiffViewProps) {
               original,
               gutter: true,
               mergeControls: false,
-              collapseUnchanged: COLLAPSE_UNCHANGED,
               diffConfig,
             }),
           ],

@@ -212,6 +212,12 @@ import {
   LspSyncDocumentInput,
 } from "./lsp.ts";
 import {
+  LocalAgentProxyError,
+  LocalAgentProxyMintTokenResult,
+  LocalAgentProxyRegisterInput,
+  LocalAgentProxyRegisterResult,
+} from "./localAgentProxy.ts";
+import {
   RemoteWorkspaceError,
   RemoteWorkspaceRegisterTargetInput,
   RemoteWorkspaceRegisterTargetResult,
@@ -641,6 +647,8 @@ export const WS_METHODS = {
   lspSubscribeEvents: "lsp.subscribeEvents",
 
   remoteWorkspaceRegisterTarget: "remoteWorkspace.registerTarget",
+  localAgentProxyMintToken: "localAgentProxy.mintToken",
+  localAgentProxyRegister: "localAgentProxy.register",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2306,6 +2314,18 @@ const WsRemoteWorkspaceRegisterTargetRpc = Rpc.make(WS_METHODS.remoteWorkspaceRe
   error: Schema.Union([RemoteWorkspaceError, EnvironmentAuthorizationError]),
 });
 
+const WsLocalAgentProxyMintTokenRpc = Rpc.make(WS_METHODS.localAgentProxyMintToken, {
+  payload: Schema.Struct({}),
+  success: LocalAgentProxyMintTokenResult,
+  error: Schema.Union([LocalAgentProxyError, EnvironmentAuthorizationError]),
+});
+
+const WsLocalAgentProxyRegisterRpc = Rpc.make(WS_METHODS.localAgentProxyRegister, {
+  payload: LocalAgentProxyRegisterInput,
+  success: LocalAgentProxyRegisterResult,
+  error: Schema.Union([LocalAgentProxyError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalClearRpc = Rpc.make(WS_METHODS.terminalClear, {
   payload: TerminalClearInput,
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
@@ -3064,6 +3084,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetFileBlameRpc,
   WsLspStatusRpc,
   WsRemoteWorkspaceRegisterTargetRpc,
+  WsLocalAgentProxyMintTokenRpc,
+  WsLocalAgentProxyRegisterRpc,
   WsLspEnsureServerRpc,
   WsLspInstallServerRpc,
   WsLspRestartServerRpc,

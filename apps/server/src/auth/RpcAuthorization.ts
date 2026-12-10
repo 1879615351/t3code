@@ -218,6 +218,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mcpAppsCallTool]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsToolInfo]: AuthOrchestrationReadScope,
   [WS_METHODS.remoteWorkspaceRegisterTarget]: AuthOrchestrationOperateScope,
+  [WS_METHODS.localAgentProxyMintToken]: AuthOrchestrationOperateScope,
+  [WS_METHODS.localAgentProxyRegister]: AuthOrchestrationOperateScope,
   [WS_METHODS.mcpAppsReadResource]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpAppsUpdateModelContext]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeVcsStatus]: AuthOrchestrationReadScope,

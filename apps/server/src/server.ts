@@ -182,6 +182,9 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as LspManager from "./lsp/LspManager.ts";
 import * as RemoteWorkspaceBridge from "./remoteWorkspace/RemoteWorkspaceBridge.ts";
 import * as RemoteWorkspaceHttp from "./remoteWorkspace/http.ts";
+import * as LocalAgentProxyHost from "./localAgentProxy/LocalAgentProxyHost.ts";
+import * as RemoteLocalProxyStore from "./localAgentProxy/RemoteLocalProxyStore.ts";
+import * as LocalAgentProxyHttp from "./localAgentProxy/http.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as PullRequestReadCache from "./pullRequest/PullRequestReadCache.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -548,6 +551,9 @@ const layerReview = ReviewService.layer.pipe(
 
 const layerLsp = LspManager.layer.pipe(Layer.provideMerge(layerKnownWorkspaces));
 const layerRemoteWorkspace = RemoteWorkspaceBridge.layer.pipe(Layer.provide(FetchHttpClient.layer));
+const layerRemoteLocalProxyStore = RemoteLocalProxyStore.layer.pipe(
+  Layer.provide(FetchHttpClient.layer),
+);
 
 const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(VcsProjectConfig.layer),
@@ -845,7 +851,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
-  Layer.provideMerge(ProviderRegistry.layer),
+  Layer.provideMerge(ProviderRegistry.layer.pipe(Layer.provideMerge(layerRemoteLocalProxyStore))),
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(
       Layer.provide(SqlitePersistence.layerConfig),
@@ -964,6 +970,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     RemoteWorkspaceHttp.layerRemoteWorkspaceRoute,
+    LocalAgentProxyHttp.layerLocalAgentProxyRoutes,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
@@ -1378,6 +1385,11 @@ const layerMakeServer = Layer.unwrap(
       disableLogger: !config.logWebSocketEvents,
       routerConfig: HTTP_ROUTER_CONFIG,
     }).pipe(
+      Layer.provide(
+        LocalAgentProxyHost.layer.pipe(
+          Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+        ),
+      ),
       withUntracedRequests,
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),

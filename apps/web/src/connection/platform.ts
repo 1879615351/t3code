@@ -214,6 +214,55 @@ const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
+const sshReverseProxyPorts = new Map<EnvironmentId, number>();
+const sshReverseProxyListeners = new Set<() => void>();
+
+export function getSshReverseProxyPort(environmentId: EnvironmentId): number | null {
+  return sshReverseProxyPorts.get(environmentId) ?? null;
+}
+
+export function subscribeSshReverseProxyPorts(listener: () => void): () => void {
+  sshReverseProxyListeners.add(listener);
+  return () => {
+    sshReverseProxyListeners.delete(listener);
+  };
+}
+
+function recordSshReverseProxyPort(
+  environmentId: EnvironmentId,
+  reverseProxyPort: number | undefined,
+): void {
+  if (reverseProxyPort === undefined) return;
+  if (sshReverseProxyPorts.get(environmentId) === reverseProxyPort) return;
+  sshReverseProxyPorts.set(environmentId, reverseProxyPort);
+  for (const listener of sshReverseProxyListeners) {
+    listener();
+  }
+}
+
+function resolveLocalBackendLoopbackPort(bridge: DesktopBridge): number | undefined {
+  const candidates: Array<string | null | undefined> = [
+    bridge.getLocalEnvironmentBootstraps()[0]?.httpBaseUrl,
+    typeof window !== "undefined" ? window.location.origin : undefined,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      const isLoopback =
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "[::1]";
+      if (!isLoopback) continue;
+      const port = Number.parseInt(parsed.port, 10);
+      if (Number.isInteger(port) && port > 0 && port < 65536) return port;
+    } catch {
+      // Ignore malformed candidate URLs.
+    }
+  }
+  return undefined;
+}
+
 const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
   `${claimTunnel}:${sshTargetKey(target)}`;
 
@@ -230,10 +279,12 @@ const ensureDesktopSshEnvironment = (
         pending.signal = signal;
         return pending.promise;
       }
+      const localProxyTargetPort = resolveLocalBackendLoopbackPort(bridge);
       const setup = {
         promise: bridge.ensureSshEnvironment(target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
+          ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),
         }),
         signal,
       };
@@ -273,6 +324,7 @@ export const provisionDesktopSshEnvironment = Effect.fn(
             : Effect.void,
         ),
       );
+      recordSshReverseProxyPort(provisioned.environmentId, bootstrap.reverseProxyPort);
       if (claim === undefined) return provisioned;
       return {
         ...provisioned,
@@ -350,10 +402,16 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   ) {
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
+      const localProxyTargetPort = resolveLocalBackendLoopbackPort(bridge);
       const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
+        try: () =>
+          bridge.ensureSshEnvironment(input.target, {
+            issuePairingToken: false,
+            ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),
+          }),
         catch: sshPreparationError,
       });
+      recordSshReverseProxyPort(input.expectedEnvironmentId, bootstrap.reverseProxyPort);
       // Check identity before sending saved credentials or pairing.
       const descriptor = yield* Effect.tryPromise({
         try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),

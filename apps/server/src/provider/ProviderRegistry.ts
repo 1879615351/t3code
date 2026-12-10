@@ -32,6 +32,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as RemoteLocalProxyStore from "../localAgentProxy/RemoteLocalProxyStore.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -1622,8 +1623,33 @@ export const layer = Layer.effect(
       if (instance) yield* refreshOneUsage(instance, fresh);
     });
 
+    const remoteLocalProxy = Option.getOrUndefined(
+      yield* Effect.serviceOption(RemoteLocalProxyStore.RemoteLocalProxyStore),
+    );
+    const mergeWithProxied = Effect.fnUntraced(function* (
+      localProviders: ReadonlyArray<ServerProvider>,
+    ) {
+      if (!remoteLocalProxy) return localProviders;
+      const proxied = yield* remoteLocalProxy.getProxiedProviders;
+      return proxied.length === 0 ? localProviders : [...localProviders, ...proxied];
+    });
+    if (remoteLocalProxy) {
+      yield* remoteLocalProxy.changes.pipe(
+        Stream.runForEach((proxied) =>
+          Effect.gen(function* () {
+            const base = yield* Ref.get(providersRef);
+            yield* PubSub.publish(
+              changesPubSub,
+              proxied.length === 0 ? base : [...base, ...proxied],
+            ).pipe(Effect.ignore);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+    }
+
     return {
-      getProviders: Ref.get(providersRef),
+      getProviders: Ref.get(providersRef).pipe(Effect.flatMap(mergeWithProxied)),
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>

@@ -442,6 +442,8 @@ export interface DesktopSshEnvironmentBootstrap {
   tunnelClaim?: string;
   remotePort?: number;
   remoteServerKind?: "external" | "managed";
+  /** Remote loopback port forwarded back to the local t3 server for Local-Proxy agents. */
+  reverseProxyPort?: number;
 }
 
 export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
@@ -452,6 +454,7 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   tunnelClaim: Schema.optionalKey(Schema.String),
   remotePort: Schema.optionalKey(Schema.Number),
   remoteServerKind: Schema.optionalKey(Schema.Literals(["external", "managed"])),
+  reverseProxyPort: Schema.optionalKey(Schema.Number),
 });
 
 export interface DesktopSshPasswordPromptRequest {
@@ -472,6 +475,7 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
+  localProxyTargetPort: Schema.optionalKey(Schema.Number),
 });
 
 export type DesktopSshEnvironmentEnsureOptions =

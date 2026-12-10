@@ -278,6 +278,8 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as LspManager from "./lsp/LspManager.ts";
 import * as RemoteWorkspaceBridge from "./remoteWorkspace/RemoteWorkspaceBridge.ts";
+import * as LocalAgentProxyHost from "./localAgentProxy/LocalAgentProxyHost.ts";
+import * as RemoteLocalProxyStore from "./localAgentProxy/RemoteLocalProxyStore.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -2128,6 +2130,8 @@ export const layerWsRpc = (
       const review = yield* ReviewService.ReviewService;
       const lsp = yield* LspManager.LspManager;
       const remoteWorkspace = yield* RemoteWorkspaceBridge.RemoteWorkspaceBridge;
+      const localAgentProxyHost = yield* LocalAgentProxyHost.LocalAgentProxyHost;
+      const remoteLocalProxyStore = yield* RemoteLocalProxyStore.RemoteLocalProxyStore;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
@@ -4349,6 +4353,8 @@ export const layerWsRpc = (
         [WS_METHODS.lspSubscribeEvents]: (input) => lsp.subscribeEvents(input),
         [WS_METHODS.remoteWorkspaceRegisterTarget]: (input) =>
           remoteWorkspace.registerTarget(input),
+        [WS_METHODS.localAgentProxyMintToken]: () => localAgentProxyHost.mintToken,
+        [WS_METHODS.localAgentProxyRegister]: (input) => remoteLocalProxyStore.registerProxy(input),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>

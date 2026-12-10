@@ -12,5 +12,13 @@ export function createRemoteWorkspaceEnvironmentAtoms<R, E>(
       label: "environment-data:remote-workspace:register-target",
       tag: WS_METHODS.remoteWorkspaceRegisterTarget,
     }),
+    mintLocalAgentProxyToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:local-agent-proxy:mint-token",
+      tag: WS_METHODS.localAgentProxyMintToken,
+    }),
+    registerLocalAgentProxy: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:local-agent-proxy:register",
+      tag: WS_METHODS.localAgentProxyRegister,
+    }),
   };
 }

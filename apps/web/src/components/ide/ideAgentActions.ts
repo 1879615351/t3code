@@ -2,7 +2,6 @@ import type { LspDiagnosticsEntry, ReviewHistoryCommit } from "@t3tools/contract
 
 import { nextFileCommentId } from "~/components/files/fileCommentAnnotations";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
-import { useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 import {
   buildFileReviewComment,
   formatReviewCommentFence,
@@ -47,18 +46,6 @@ export function addIdeSelectionToComposer(input: {
   readonly instruction: string;
 }): void {
   const { source, selection } = input;
-  const bridge = useIdeWorkspaceStore.getState().remoteBridgeOverride;
-  if (bridge) {
-    const store = useComposerDraftStore.getState();
-    const existing = store.getComposerDraft(input.target)?.prompt ?? "";
-    const quote = `${locationLabel(source, selection)}:\n${formatReviewCommentFence(
-      inferReviewCommentFenceLanguage(source.path),
-      selection.text,
-    )}${input.instruction.trim() ? `\n\n${input.instruction.trim()}` : ""}`;
-    const nextPrompt = existing ? `${existing}\n\n${quote}\n\n` : `${quote}\n\n`;
-    store.setPrompt(input.target, nextPrompt);
-    return;
-  }
   useComposerDraftStore.getState().addReviewComment(
     input.target,
     buildFileReviewComment({

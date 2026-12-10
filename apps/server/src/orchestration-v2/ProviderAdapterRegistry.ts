@@ -7,9 +7,11 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import * as RemoteLocalProxyStore from "../localAgentProxy/RemoteLocalProxyStore.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -74,9 +76,17 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const manifest = yield* ModelManifest.ModelManifest;
+    const remoteLocalProxy = Option.getOrUndefined(
+      yield* Effect.serviceOption(RemoteLocalProxyStore.RemoteLocalProxyStore),
+    );
     return ProviderAdapterRegistryV2.of({
-      get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
-        return instances.getInstance(instanceId).pipe(
+      get: Effect.fn("ProviderAdapterRegistryV2.get")(function* (instanceId) {
+        if (remoteLocalProxy && RemoteLocalProxyStore.isLocalProxyInstanceId(instanceId)) {
+          const proxied = yield* remoteLocalProxy.getAdapter(instanceId);
+          if (proxied !== undefined) return proxied;
+          return yield* new ProviderAdapterRegistryLookupError({ instanceId });
+        }
+        return yield* instances.getInstance(instanceId).pipe(
           Effect.flatMap((instance) => {
             if (instance === undefined)
               return new ProviderAdapterRegistryLookupError({ instanceId });
@@ -153,12 +163,18 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           }),
         );
       }),
-      list: Effect.fn("ProviderAdapterRegistryV2.list")(function () {
-        return instances.listInstances.pipe(
-          Effect.map((available) => available.map((instance) => instance.instanceId)),
-        );
+      list: Effect.fn("ProviderAdapterRegistryV2.list")(function* () {
+        const localIds = (yield* instances.listInstances).map((instance) => instance.instanceId);
+        if (!remoteLocalProxy) return localIds;
+        const proxiedIds = (yield* remoteLocalProxy.getProxiedProviders).map((p) => p.instanceId);
+        return [...localIds, ...proxiedIds];
       }),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
+        if (remoteLocalProxy && RemoteLocalProxyStore.isLocalProxyInstanceId(instanceId)) {
+          const proxiedMeta = yield* remoteLocalProxy.getMetadata(instanceId);
+          if (proxiedMeta !== undefined) return proxiedMeta;
+          return yield* new ProviderAdapterRegistryLookupError({ instanceId });
+        }
         const instance = yield* instances.getInstance(instanceId);
         if (instance === undefined) {
           return yield* new ProviderAdapterRegistryLookupError({ instanceId });

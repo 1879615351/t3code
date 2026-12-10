@@ -224,6 +224,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
+import { useSshLocalAgentProxySync } from "./ide/useSshLocalAgentProxySync";
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../hooks/useResizableWidth";
 import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
 import { Spinner } from "./ui/spinner";
@@ -1321,11 +1322,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const ideMode = useIdeWorkspaceStore((state) => state.mode);
-  const ideRemoteBridgeOverride = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
-  const ideRemoteBridgeByThread = useIdeWorkspaceStore(
-    (state) => state.remoteBridgeByThreadId[threadId] ?? null,
-  );
-  const ideRemoteBridge = ideRemoteBridgeByThread ?? ideRemoteBridgeOverride;
+  useSshLocalAgentProxySync(environmentId);
   const ideCwd = workspacePath ?? null;
   const ideAvailable = !embedded && ideCwd !== null && !prefersPlanSidebarSheet;
   const ideActive = ideAvailable && ideMode === "ide";
@@ -4067,24 +4064,6 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        {ideActive && ideRemoteBridge !== null ? (
-          <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border/60 bg-primary/5 px-3 text-3xs text-muted-foreground">
-            <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 font-medium text-primary">
-              {ideRemoteBridge.label}
-            </span>
-            <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-              {ideRemoteBridge.cwd}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={() => useIdeWorkspaceStore.getState().unbindThreadRemoteBridge(threadId)}
-            >
-              {gt`Detach`}
-            </button>
-          </div>
-        ) : null}
-
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
@@ -4746,10 +4725,9 @@ export default function ChatView(props: ChatViewProps) {
             }
           >
             <LazyIdeWorkspace
-              environmentId={ideRemoteBridge?.environmentId ?? environmentId}
-              cwd={ideRemoteBridge?.cwd ?? ideCwd}
-              projectName={ideRemoteBridge?.projectName ?? activeProject?.title ?? ideCwd}
-              chatEnvironmentId={environmentId}
+              environmentId={environmentId}
+              cwd={ideCwd}
+              projectName={activeProject?.title ?? ideCwd}
               threadKey={activeThreadKey}
               workspaceRevision={workspaceRevision.revision}
               composerDraftTarget={composerDraftTarget}

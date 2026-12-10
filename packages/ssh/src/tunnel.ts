@@ -134,6 +134,7 @@ interface SshTunnelEntry {
   readonly remotePort: number;
   readonly remoteServerKind: "external" | "managed" | null;
   readonly localPort: number;
+  readonly reverseProxyPort?: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   readonly process: ChildProcessSpawner.ChildProcessHandle;
@@ -1862,6 +1863,8 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly resolvedTarget: DesktopSshEnvironmentTarget;
   readonly remotePort: number;
   readonly localPort: number;
+  readonly localProxyTargetPort?: number;
+  readonly reverseProxyPort?: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   readonly authOptions: SshAuth.SshAuthOptions;
@@ -1899,6 +1902,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         }),
     ),
   );
+  const reverseForward =
+    input.localProxyTargetPort !== undefined && input.reverseProxyPort !== undefined
+      ? `127.0.0.1:${input.reverseProxyPort}:127.0.0.1:${input.localProxyTargetPort}`
+      : null;
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
@@ -1919,6 +1926,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "-N",
     "-L",
     `${input.localPort}:127.0.0.1:${input.remotePort}`,
+    ...(reverseForward !== null ? ["-R", reverseForward] : []),
     "--",
     hostSpec,
   ];
@@ -1941,6 +1949,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
             "-T",
             "-L",
             controlMasterForward,
+            ...(reverseForward !== null ? ["-R", reverseForward] : []),
             "--",
             hostSpec,
             "sh -c 'exec cat >/dev/null'",
@@ -1963,6 +1972,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           "cancel",
           "-L",
           controlMasterForward,
+          ...(reverseForward !== null ? ["-R", reverseForward] : []),
         ],
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -2018,6 +2028,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
     localPort: input.localPort,
+    ...(input.reverseProxyPort === undefined ? {} : { reverseProxyPort: input.reverseProxyPort }),
     httpBaseUrl: input.httpBaseUrl,
     wsBaseUrl: input.wsBaseUrl,
     process: child,
@@ -2351,6 +2362,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
     readonly runner?: RemoteT3RunnerOptions;
+    readonly localProxyTargetPort?: number;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2372,6 +2384,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remoteServerKind: remoteLaunch.remoteServerKind,
     });
     const localPort = yield* reserveLocalTunnelPort();
+    const random = yield* SecureRandom.SecureRandom;
+    const reverseProxyPort =
+      input.localProxyTargetPort !== undefined
+        ? 43000 + (yield* random.intBetween(0, 5000))
+        : undefined;
     const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
     const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
     yield* Effect.logDebug("ssh.environment.localPort.reserved", {
@@ -2391,6 +2408,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             resolvedTarget: input.resolvedTarget,
             remotePort,
             localPort,
+            ...(input.localProxyTargetPort === undefined
+              ? {}
+              : { localProxyTargetPort: input.localProxyTargetPort }),
+            ...(reverseProxyPort === undefined ? {} : { reverseProxyPort }),
             httpBaseUrl,
             wsBaseUrl,
             authOptions,
@@ -2489,6 +2510,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
     runner?: RemoteT3RunnerOptions,
+    localProxyTargetPort?: number,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
 
@@ -2570,6 +2592,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key,
       resolvedTarget,
       ...(runner === undefined ? {} : { runner }),
+      ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),
     }).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
@@ -2625,7 +2648,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(
+          key,
+          resolvedTarget,
+          runner,
+          requestOptions?.localProxyTargetPort,
+        );
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2671,6 +2699,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ...(claim === undefined ? {} : { tunnelClaim: claim }),
           remotePort: entry.remotePort,
           ...(entry.remoteServerKind ? { remoteServerKind: entry.remoteServerKind } : {}),
+          ...(entry.reverseProxyPort === undefined
+            ? {}
+            : { reverseProxyPort: entry.reverseProxyPort }),
         };
       }),
     );

@@ -1,6 +1,8 @@
 import {
   type EnvironmentId,
   type GpuStatsResult,
+  type HostProcessKillResult,
+  type HostProcessListResult,
   type LspCodeActionsResult,
   type LspCompletionResult,
   type LspDiagnosticsEntry,
@@ -405,6 +407,28 @@ export async function runServerGetSystemStats(
   const result = await runAtomCommand(appAtomRegistry, lspEnvironment.systemStats, {
     environmentId,
     input: cwd ? { cwd } : {},
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runServerListProcesses(
+  environmentId: EnvironmentId,
+): Promise<HostProcessListResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.listProcesses, {
+    environmentId,
+    input: {},
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runServerKillProcess(
+  environmentId: EnvironmentId,
+  pid: number,
+  signal: "SIGTERM" | "SIGKILL" = "SIGTERM",
+): Promise<HostProcessKillResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.killProcess, {
+    environmentId,
+    input: { pid, signal },
   });
   return result._tag === "Success" ? result.value : null;
 }

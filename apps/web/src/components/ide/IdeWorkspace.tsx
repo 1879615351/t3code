@@ -70,8 +70,10 @@ import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
 import { IdeOutlinePanel } from "./IdeOutlinePanel";
 import { pathBaseName, shortRef } from "./idePaths";
 import { IdeProblemsPanel } from "./IdeProblemsPanel";
+import { IdeProcessManagerPopover } from "./IdeProcessManagerPopover";
 import { IdeQuickOpenDialog } from "./IdeQuickOpenDialog";
 import { IdeSearchPanel } from "./IdeSearchPanel";
+import { IdeSnippetsPopover } from "./IdeSnippetsPopover";
 import { IdeSshPortForwardPopover } from "./IdeSshPortForwardPopover";
 import { IdeSystemMonitorPopover } from "./IdeSystemMonitorPopover";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
@@ -349,6 +351,8 @@ function IdeStatusBar(props: {
       {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
       <IdeSystemMonitorPopover environmentId={props.environmentId} cwd={props.cwd} />
       <IdeGpuMonitorPopover environmentId={props.environmentId} />
+      <IdeProcessManagerPopover environmentId={props.environmentId} />
+      <IdeSnippetsPopover />
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"

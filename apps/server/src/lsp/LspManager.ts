@@ -4,6 +4,10 @@ import * as NodeOS from "node:os";
 import {
   type GpuDeviceMetrics,
   type GpuStatsResult,
+  type HostProcessEntry,
+  type HostProcessKillInput,
+  type HostProcessKillResult,
+  type HostProcessListResult,
   type LspCodeAction,
   type LspCodeActionsInput,
   type LspCodeActionsResult,
@@ -156,6 +160,8 @@ export class LspManager extends Context.Service<
     ) => Effect.Effect<LspInlayHintsResult, LspError>;
     readonly getGpuStats: Effect.Effect<GpuStatsResult>;
     readonly getSystemStats: (input: SystemStatsInput) => Effect.Effect<SystemStatsResult>;
+    readonly listProcesses: Effect.Effect<HostProcessListResult>;
+    readonly killProcess: (input: HostProcessKillInput) => Effect.Effect<HostProcessKillResult>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1295,6 +1301,100 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const listProcesses: LspManager["Service"]["listProcesses"] = Effect.gen(function* () {
+    const [psOut, gpuOut] = yield* Effect.all([
+      spawner
+        .string(
+          ChildProcess.make("ps", ["-eo", "pid=,user=,%cpu=,%mem=,rss=,args=", "--sort=-%cpu"]),
+        )
+        .pipe(
+          Effect.timeoutOption(Duration.seconds(3)),
+          Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
+          Effect.orElseSucceed(() => ""),
+        ),
+      spawner
+        .string(
+          ChildProcess.make("nvidia-smi", [
+            "--query-compute-apps=pid,used_memory",
+            "--format=csv,noheader,nounits",
+          ]),
+        )
+        .pipe(
+          Effect.timeoutOption(Duration.seconds(2)),
+          Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
+          Effect.orElseSucceed(() => ""),
+        ),
+    ]);
+
+    const gpuMemByPid = new Map<number, number>();
+    for (const line of gpuOut.split(/\r?\n/u)) {
+      const parts = line.split(",").map((p) => p.trim());
+      if (parts.length < 2) continue;
+      const pid = Number.parseInt(parts[0] ?? "", 10);
+      const mem = Number.parseFloat(parts[1] ?? "");
+      if (Number.isInteger(pid) && pid > 0 && Number.isFinite(mem)) {
+        gpuMemByPid.set(pid, (gpuMemByPid.get(pid) ?? 0) + mem);
+      }
+    }
+
+    const parsed: HostProcessEntry[] = [];
+    for (const line of psOut.split(/\r?\n/u)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const match = /^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(.+)$/u.exec(trimmed);
+      if (!match) continue;
+      const pid = Number.parseInt(match[1] ?? "", 10);
+      const user = match[2] ?? "";
+      const cpuPercent = Number.parseFloat(match[3] ?? "");
+      const memPercent = Number.parseFloat(match[4] ?? "");
+      const rssKiB = Number.parseInt(match[5] ?? "", 10);
+      const command = (match[6] ?? "").trim().slice(0, 240);
+      if (
+        !Number.isInteger(pid) ||
+        pid <= 1 ||
+        !user ||
+        !command ||
+        !Number.isFinite(cpuPercent) ||
+        !Number.isFinite(memPercent)
+      ) {
+        continue;
+      }
+      const gpuMemoryMiB = gpuMemByPid.get(pid);
+      parsed.push({
+        pid,
+        user,
+        cpuPercent,
+        memPercent,
+        rssMiB: Math.round(rssKiB / 1024),
+        ...(gpuMemoryMiB !== undefined ? { gpuMemoryMiB } : {}),
+        command,
+      });
+    }
+
+    // Bubble GPU compute processes to the top, then top CPU processes.
+    const gpuProcs = parsed.filter((p) => p.gpuMemoryMiB !== undefined);
+    const otherProcs = parsed.filter((p) => p.gpuMemoryMiB === undefined).slice(0, 30);
+    return { processes: [...gpuProcs, ...otherProcs] };
+  });
+
+  const killProcess: LspManager["Service"]["killProcess"] = Effect.fn("LspManager.killProcess")(
+    (input) =>
+      Effect.sync(() => {
+        if (!Number.isInteger(input.pid) || input.pid <= 1 || input.pid === process.pid) {
+          return { ok: false, error: "Refusing to signal protected process PID." };
+        }
+        try {
+          process.kill(input.pid, input.signal ?? "SIGTERM");
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+  );
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1351,6 +1451,8 @@ const make = Effect.gen(function* () {
     inlayHints,
     getGpuStats,
     getSystemStats,
+    listProcesses,
+    killProcess,
     diagnostics,
     subscribeEvents,
   });

@@ -150,5 +150,13 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:server:system-stats",
       tag: WS_METHODS.serverGetSystemStats,
     }),
+    listProcesses: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:list-processes",
+      tag: WS_METHODS.serverListProcesses,
+    }),
+    killProcess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:kill-process",
+      tag: WS_METHODS.serverKillProcess,
+    }),
   };
 }

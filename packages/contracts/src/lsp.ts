@@ -400,6 +400,34 @@ export const SystemStatsResult = Schema.Struct({
 });
 export type SystemStatsResult = typeof SystemStatsResult.Type;
 
+export const HostProcessEntry = Schema.Struct({
+  pid: NonNegativeInt,
+  user: TrimmedNonEmptyString,
+  cpuPercent: Schema.Number,
+  memPercent: Schema.Number,
+  rssMiB: Schema.Number,
+  gpuMemoryMiB: Schema.optional(Schema.Number),
+  command: TrimmedNonEmptyString,
+});
+export type HostProcessEntry = typeof HostProcessEntry.Type;
+
+export const HostProcessListResult = Schema.Struct({
+  processes: Schema.Array(HostProcessEntry),
+});
+export type HostProcessListResult = typeof HostProcessListResult.Type;
+
+export const HostProcessKillInput = Schema.Struct({
+  pid: NonNegativeInt,
+  signal: Schema.optional(Schema.Literals(["SIGTERM", "SIGKILL"])),
+});
+export type HostProcessKillInput = typeof HostProcessKillInput.Type;
+
+export const HostProcessKillResult = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+});
+export type HostProcessKillResult = typeof HostProcessKillResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

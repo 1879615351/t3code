@@ -192,6 +192,9 @@ import {
 } from "./git.ts";
 import {
   GpuStatsResult,
+  HostProcessKillInput,
+  HostProcessKillResult,
+  HostProcessListResult,
   LspCodeActionsInput,
   LspCodeActionsResult,
   LspCompletionResult,
@@ -676,6 +679,8 @@ export const WS_METHODS = {
   lspInlayHints: "lsp.inlayHints",
   serverGetGpuStats: "server.getGpuStats",
   serverGetSystemStats: "server.getSystemStats",
+  serverListProcesses: "server.listProcesses",
+  serverKillProcess: "server.killProcess",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2370,6 +2375,18 @@ const WsServerGetSystemStatsRpc = Rpc.make(WS_METHODS.serverGetSystemStats, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerListProcessesRpc = Rpc.make(WS_METHODS.serverListProcesses, {
+  payload: Schema.Struct({}),
+  success: HostProcessListResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerKillProcessRpc = Rpc.make(WS_METHODS.serverKillProcess, {
+  payload: HostProcessKillInput,
+  success: HostProcessKillResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3212,6 +3229,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspInlayHintsRpc,
   WsServerGetGpuStatsRpc,
   WsServerGetSystemStatsRpc,
+  WsServerListProcessesRpc,
+  WsServerKillProcessRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

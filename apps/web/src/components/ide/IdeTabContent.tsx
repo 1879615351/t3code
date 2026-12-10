@@ -1,4 +1,4 @@
-import type { EnvironmentId, LspLocation, LspServerKey } from "@t3tools/contracts";
+import type { EnvironmentId, LspLocation, LspRange, LspServerKey } from "@t3tools/contracts";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EditorView } from "@codemirror/view";
@@ -48,7 +48,7 @@ import {
   updateGitBlameState,
 } from "./editor/cmGitBlameExtension";
 import { ideGitGutterExtension, updateGitGutterHead } from "./editor/cmGitGutterExtension";
-import { applyLspDiagnostics, ideLspExtension } from "./editor/cmLspExtension";
+import { applyLspDiagnostics, applyLspTextEdits, ideLspExtension } from "./editor/cmLspExtension";
 import { ideSelectionActions, type IdeEditorSelection } from "./editor/selectionActions";
 import {
   addIdeSelectionToComposer,
@@ -64,10 +64,13 @@ import {
   type IdeWorkspaceLspState,
   lspLanguageForPath,
   lspServerKeyForLanguage,
+  runLspCodeActions,
   runLspCompletion,
   runLspDefinition,
+  runLspFormatDocument,
   runLspHover,
   runLspReferences,
+  runLspSignatureHelp,
   runLspSyncDocument,
 } from "./useIdeLsp";
 
@@ -279,6 +282,49 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
       });
     },
   );
+  const handleSignatureHelp = useStableCallback(
+    async (position: { line: number; character: number }) => {
+      if (!lspLanguage) return null;
+      return runLspSignatureHelp({
+        environmentId: context.environmentId,
+        cwd: context.cwd,
+        path,
+        languageId: lspLanguage,
+        position,
+      });
+    },
+  );
+  const handleFormatDocument = useStableCallback(async (view: EditorView) => {
+    if (!lspLanguage) return;
+    const result = await runLspFormatDocument({
+      environmentId: context.environmentId,
+      cwd: context.cwd,
+      path,
+      languageId: lspLanguage,
+    });
+    if (!result || result.edits.length === 0) {
+      toastManager.add({ type: "info", title: gt`Document already formatted` });
+      return;
+    }
+    applyLspTextEdits(view, result.edits);
+  });
+  const handleCodeActions = useStableCallback(async (view: EditorView, range: LspRange) => {
+    if (!lspLanguage) return;
+    const result = await runLspCodeActions({
+      environmentId: context.environmentId,
+      cwd: context.cwd,
+      path,
+      languageId: lspLanguage,
+      range,
+    });
+    const first = result?.actions[0];
+    if (!first) {
+      toastManager.add({ type: "info", title: gt`No quick fixes available` });
+      return;
+    }
+    applyLspTextEdits(view, first.edits);
+    toastManager.add({ type: "success", title: first.title });
+  });
   const [extension] = useState(() =>
     ideLspExtension({
       enabled: isEnabled,
@@ -287,6 +333,9 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
       onDefinition: handleDefinition,
       onReferences: handleReferences,
       onCompletion: handleCompletion,
+      onSignatureHelp: handleSignatureHelp,
+      onFormatDocument: handleFormatDocument,
+      onCodeActions: handleCodeActions,
     }),
   );
 

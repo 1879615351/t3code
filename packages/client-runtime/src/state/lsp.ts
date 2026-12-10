@@ -122,5 +122,17 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:lsp:workspace-symbols",
       tag: WS_METHODS.lspWorkspaceSymbols,
     }),
+    signatureHelp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:signature-help",
+      tag: WS_METHODS.lspSignatureHelp,
+    }),
+    formatDocument: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:format-document",
+      tag: WS_METHODS.lspFormatDocument,
+    }),
+    codeActions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:code-actions",
+      tag: WS_METHODS.lspCodeActions,
+    }),
   };
 }

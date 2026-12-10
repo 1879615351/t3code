@@ -214,6 +214,9 @@ export const layerRemoteWorkspaceRoute = HttpRouter.add(
           cwd: canonicalCwd,
           query,
           limit,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: false,
         })
         .pipe(Effect.result);
       if (search._tag === "Failure") {
@@ -222,9 +225,9 @@ export const layerRemoteWorkspaceRoute = HttpRouter.add(
       return jsonResponse({
         matches: search.success.matches.map((match) => ({
           path: match.path,
-          line: match.line,
-          column: match.column,
-          preview: match.preview,
+          line: match.lineNumber,
+          column: (match.matchRanges[0]?.start ?? 0) + 1,
+          preview: match.lineContent,
         })),
         truncated: search.success.truncated,
       });

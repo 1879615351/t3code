@@ -1,15 +1,19 @@
 import {
   type EnvironmentId,
+  type LspCodeActionsResult,
   type LspCompletionResult,
   type LspDiagnosticsEntry,
   type LspDocumentSymbol,
+  type LspFormatDocumentResult,
   type LspHoverResult,
   type LspLanguageId,
   type LspListEnvironmentsResult,
   type LspLocationsResult,
   type LspPosition,
+  type LspRange,
   type LspServerKey,
   type LspServerStatus,
+  type LspSignatureHelpResult,
   type LspSyncDocumentAction,
   type LspWorkspaceSymbol,
 } from "@t3tools/contracts";
@@ -297,4 +301,63 @@ export async function runLspWorkspaceSymbols(input: {
     input: { cwd: input.cwd, query: input.query },
   });
   return result._tag === "Success" ? result.value.symbols : [];
+}
+
+export async function runLspSignatureHelp(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly position: LspPosition;
+}): Promise<LspSignatureHelpResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.signatureHelp, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      position: input.position,
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspFormatDocument(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly tabSize?: number;
+  readonly insertSpaces?: boolean;
+}): Promise<LspFormatDocumentResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.formatDocument, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      ...(input.tabSize !== undefined ? { tabSize: input.tabSize } : {}),
+      ...(input.insertSpaces !== undefined ? { insertSpaces: input.insertSpaces } : {}),
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspCodeActions(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly range: LspRange;
+}): Promise<LspCodeActionsResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.codeActions, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      range: input.range,
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
 }

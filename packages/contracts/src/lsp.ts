@@ -267,6 +267,59 @@ export const LspWorkspaceSymbolsResult = Schema.Struct({
 });
 export type LspWorkspaceSymbolsResult = typeof LspWorkspaceSymbolsResult.Type;
 
+export const LspSignatureParameter = Schema.Struct({
+  label: Schema.String,
+});
+export type LspSignatureParameter = typeof LspSignatureParameter.Type;
+
+export const LspSignatureHelpResult = Schema.Struct({
+  label: Schema.NullOr(Schema.String),
+  documentation: Schema.optional(Schema.String),
+  activeParameter: Schema.optional(NonNegativeInt),
+  parameters: Schema.Array(LspSignatureParameter),
+});
+export type LspSignatureHelpResult = typeof LspSignatureHelpResult.Type;
+
+export const LspTextEdit = Schema.Struct({
+  range: LspRange,
+  newText: Schema.String,
+});
+export type LspTextEdit = typeof LspTextEdit.Type;
+
+export const LspFormatDocumentInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  tabSize: Schema.optional(NonNegativeInt),
+  insertSpaces: Schema.optional(Schema.Boolean),
+});
+export type LspFormatDocumentInput = typeof LspFormatDocumentInput.Type;
+
+export const LspFormatDocumentResult = Schema.Struct({
+  edits: Schema.Array(LspTextEdit),
+});
+export type LspFormatDocumentResult = typeof LspFormatDocumentResult.Type;
+
+export const LspCodeAction = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  kind: Schema.optional(Schema.String),
+  edits: Schema.Array(LspTextEdit),
+});
+export type LspCodeAction = typeof LspCodeAction.Type;
+
+export const LspCodeActionsInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  range: LspRange,
+});
+export type LspCodeActionsInput = typeof LspCodeActionsInput.Type;
+
+export const LspCodeActionsResult = Schema.Struct({
+  actions: Schema.Array(LspCodeAction),
+});
+export type LspCodeActionsResult = typeof LspCodeActionsResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

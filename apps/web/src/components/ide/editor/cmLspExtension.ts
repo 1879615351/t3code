@@ -1,13 +1,23 @@
 import { autocompletion, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
-import type { Extension, Text } from "@codemirror/state";
-import { EditorView, hoverTooltip, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
+import {
+  EditorView,
+  hoverTooltip,
+  keymap,
+  showTooltip,
+  type Tooltip,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view";
 import type {
   LspCompletionResult,
   LspDiagnostic,
   LspHoverResult,
   LspPosition,
   LspRange,
+  LspSignatureHelpResult,
+  LspTextEdit,
 } from "@t3tools/contracts";
 
 export function lspPositionAt(doc: Text, offset: number): LspPosition {
@@ -65,6 +75,19 @@ export function applyLspDiagnostics(
   view.dispatch(setDiagnostics(view.state, mapped));
 }
 
+export function applyLspTextEdits(view: EditorView, edits: ReadonlyArray<LspTextEdit>): boolean {
+  if (edits.length === 0) return false;
+  const doc = view.state.doc;
+  const changes = edits
+    .map((edit) => {
+      const { from, to } = lspRangeToOffsets(doc, edit.range);
+      return { from, to, insert: edit.newText };
+    })
+    .toSorted((a, b) => b.from - a.from || b.to - a.to);
+  view.dispatch({ changes });
+  return true;
+}
+
 export interface IdeLspExtensionOptions {
   readonly enabled: () => boolean;
   readonly onSyncDocument: (
@@ -76,6 +99,9 @@ export interface IdeLspExtensionOptions {
   readonly onDefinition: (position: LspPosition) => Promise<void>;
   readonly onReferences: (position: LspPosition) => Promise<void>;
   readonly onCompletion?: (position: LspPosition) => Promise<LspCompletionResult | null>;
+  readonly onSignatureHelp?: (position: LspPosition) => Promise<LspSignatureHelpResult | null>;
+  readonly onFormatDocument?: (view: EditorView) => Promise<void>;
+  readonly onCodeActions?: (view: EditorView, range: LspRange) => Promise<void>;
 }
 
 const CHANGE_DEBOUNCE_MS = 150;
@@ -200,6 +226,80 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
     { hoverTime: 300 },
   );
 
+  const setSignatureTooltip = StateEffect.define<Tooltip | null>();
+  const signatureTooltipField = StateField.define<Tooltip | null>({
+    create: () => null,
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(setSignatureTooltip)) return effect.value;
+      }
+      if (tr.docChanged || tr.selection) {
+        if (!value) return null;
+        return { ...value, pos: tr.state.selection.main.head };
+      }
+      return value;
+    },
+    provide: (field) => showTooltip.from(field),
+  });
+
+  const triggerSignatureHelp = (view: EditorView) => {
+    if (!options.enabled() || !options.onSignatureHelp) return;
+    const head = view.state.selection.main.head;
+    const pos = lspPositionAt(view.state.doc, head);
+    void options.onSignatureHelp(pos).then((result) => {
+      if (!result?.label) {
+        view.dispatch({ effects: setSignatureTooltip.of(null) });
+        return;
+      }
+      const sigLabel = result.label;
+      const activeParam =
+        result.activeParameter !== undefined
+          ? result.parameters[result.activeParameter]
+          : undefined;
+      const tooltip: Tooltip = {
+        pos: view.state.selection.main.head,
+        above: true,
+        create() {
+          const dom = document.createElement("div");
+          dom.className =
+            "max-w-xl rounded-md border border-border bg-popover px-2.5 py-1 font-mono text-3xs text-popover-foreground shadow-md";
+          if (activeParam?.label) {
+            const idx = sigLabel.indexOf(activeParam.label);
+            if (idx >= 0) {
+              dom.appendChild(document.createTextNode(sigLabel.slice(0, idx)));
+              const strong = document.createElement("span");
+              strong.className = "font-semibold text-primary underline";
+              strong.textContent = activeParam.label;
+              dom.appendChild(strong);
+              dom.appendChild(
+                document.createTextNode(sigLabel.slice(idx + activeParam.label.length)),
+              );
+              return { dom };
+            }
+          }
+          dom.textContent = sigLabel;
+          return { dom };
+        },
+      };
+      view.dispatch({ effects: setSignatureTooltip.of(tooltip) });
+    });
+  };
+
+  const signatureTriggerPlugin = options.onSignatureHelp
+    ? EditorView.updateListener.of((update) => {
+        if (!update.docChanged) return;
+        let inserted = "";
+        update.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
+          inserted += text.toString();
+        });
+        if (inserted === "(" || inserted === ",") {
+          triggerSignatureHelp(update.view);
+        } else if (inserted === ")" || inserted.includes("\n")) {
+          update.view.dispatch({ effects: setSignatureTooltip.of(null) });
+        }
+      })
+    : [];
+
   const keys = keymap.of([
     {
       key: "F12",
@@ -218,6 +318,46 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
         if (!options.enabled()) return false;
         const pos = lspPositionAt(view.state.doc, view.state.selection.main.head);
         void options.onReferences(pos);
+        return true;
+      },
+    },
+    {
+      key: "Shift-Alt-f",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled() || !options.onFormatDocument) return false;
+        void options.onFormatDocument(view);
+        return true;
+      },
+    },
+    {
+      key: "Mod-.",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled() || !options.onCodeActions) return false;
+        const sel = view.state.selection.main;
+        const range: LspRange = {
+          start: lspPositionAt(view.state.doc, sel.from),
+          end: lspPositionAt(view.state.doc, sel.to),
+        };
+        void options.onCodeActions(view, range);
+        return true;
+      },
+    },
+    {
+      key: "Shift-Mod-Space",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled() || !options.onSignatureHelp) return false;
+        triggerSignatureHelp(view);
+        return true;
+      },
+    },
+    {
+      key: "Escape",
+      run: (view) => {
+        if (!view.state.field(signatureTooltipField, false)) return false;
+        view.dispatch({ effects: setSignatureTooltip.of(null) });
         return true;
       },
     },
@@ -263,5 +403,14 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
       })
     : [];
 
-  return [lintGutter(), syncPlugin, hover, keys, clickNav, completionExt];
+  return [
+    lintGutter(),
+    syncPlugin,
+    hover,
+    signatureTooltipField,
+    signatureTriggerPlugin,
+    keys,
+    clickNav,
+    completionExt,
+  ];
 }

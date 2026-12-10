@@ -1,4 +1,7 @@
 import {
+  type LspCodeAction,
+  type LspCodeActionsInput,
+  type LspCodeActionsResult,
   type LspCompletionItem,
   type LspCompletionResult,
   type LspDetectedEnvironment,
@@ -9,6 +12,8 @@ import {
   type LspDocumentSymbolsResult,
   type LspEnsureServerInput,
   LspError,
+  type LspFormatDocumentInput,
+  type LspFormatDocumentResult,
   type LspHoverResult,
   type LspInstallServerInput,
   type LspLanguageId,
@@ -19,11 +24,14 @@ import {
   type LspRestartServerInput,
   type LspServerKey,
   type LspServerStatus,
+  type LspSignatureHelpResult,
+  type LspSignatureParameter,
   type LspStatusInput,
   type LspStatusResult,
   type LspStreamEvent,
   type LspSubscribeEventsInput,
   type LspSyncDocumentInput,
+  type LspTextEdit,
   type LspWorkspaceSymbol,
   type LspWorkspaceSymbolsInput,
   type LspWorkspaceSymbolsResult,
@@ -119,6 +127,15 @@ export class LspManager extends Context.Service<
     readonly workspaceSymbols: (
       input: LspWorkspaceSymbolsInput,
     ) => Effect.Effect<LspWorkspaceSymbolsResult, LspError>;
+    readonly signatureHelp: (
+      input: LspPositionRequestInput,
+    ) => Effect.Effect<LspSignatureHelpResult, LspError>;
+    readonly formatDocument: (
+      input: LspFormatDocumentInput,
+    ) => Effect.Effect<LspFormatDocumentResult, LspError>;
+    readonly codeActions: (
+      input: LspCodeActionsInput,
+    ) => Effect.Effect<LspCodeActionsResult, LspError>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -807,7 +824,8 @@ const make = Effect.gen(function* () {
         const name = typeof rec.name === "string" ? rec.name.trim() : "";
         const loc = rec.location;
         if (!name || !loc) continue;
-        const normalized = normalizeLocations(loc, canonicalCwd)[0];
+        const normalized = normalizeLocations(loc, (abs) => mapHostPath(canonicalCwd, abs))
+          .locations[0];
         if (!normalized) continue;
         const kindNum = typeof rec.kind === "number" ? rec.kind : 0;
         const kind =
@@ -852,6 +870,191 @@ const make = Effect.gen(function* () {
     }
     return { symbols: results };
   });
+
+  const normalizeTextEdits = (raw: unknown): ReadonlyArray<LspTextEdit> => {
+    if (!Array.isArray(raw)) return [];
+    const edits: LspTextEdit[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const range = rec.range as Record<string, unknown> | undefined;
+      const start = range?.start as Record<string, unknown> | undefined;
+      const end = range?.end as Record<string, unknown> | undefined;
+      if (
+        typeof start?.line !== "number" ||
+        typeof start?.character !== "number" ||
+        typeof end?.line !== "number" ||
+        typeof end?.character !== "number" ||
+        typeof rec.newText !== "string"
+      ) {
+        continue;
+      }
+      edits.push({
+        range: {
+          start: {
+            line: Math.max(0, Math.floor(start.line)),
+            character: Math.max(0, Math.floor(start.character)),
+          },
+          end: {
+            line: Math.max(0, Math.floor(end.line)),
+            character: Math.max(0, Math.floor(end.character)),
+          },
+        },
+        newText: rec.newText,
+      });
+    }
+    return edits;
+  };
+
+  const signatureHelp: LspManager["Service"]["signatureHelp"] = Effect.fn(
+    "LspManager.signatureHelp",
+  )(function* (input) {
+    const { canonicalCwd, client } = yield* requireReadyClient(
+      "lsp.signatureHelp",
+      input.cwd,
+      input.languageId,
+    );
+    if (client === null) return { label: null, parameters: [] };
+    const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+    const raw = yield* client
+      .request(
+        "textDocument/signatureHelp",
+        { textDocument: { uri }, position: input.position },
+        3_000,
+      )
+      .pipe(Effect.orElseSucceed(() => null));
+    if (!raw || typeof raw !== "object") return { label: null, parameters: [] };
+    const rec = raw as Record<string, unknown>;
+    const signatures = Array.isArray(rec.signatures) ? rec.signatures : [];
+    const activeSigIdx =
+      typeof rec.activeSignature === "number" && rec.activeSignature >= 0
+        ? Math.min(rec.activeSignature, Math.max(0, signatures.length - 1))
+        : 0;
+    const activeSig = signatures[activeSigIdx] as Record<string, unknown> | undefined;
+    if (!activeSig || typeof activeSig.label !== "string" || !activeSig.label.trim()) {
+      return { label: null, parameters: [] };
+    }
+    const rawDoc = activeSig.documentation;
+    const documentation =
+      typeof rawDoc === "string"
+        ? rawDoc
+        : rawDoc &&
+            typeof rawDoc === "object" &&
+            typeof (rawDoc as { value?: unknown }).value === "string"
+          ? (rawDoc as { value: string }).value
+          : undefined;
+    const rawParams = Array.isArray(activeSig.parameters) ? activeSig.parameters : [];
+    const parameters: LspSignatureParameter[] = [];
+    for (const param of rawParams) {
+      if (!param || typeof param !== "object") continue;
+      const label = (param as { label?: unknown }).label;
+      if (typeof label === "string") {
+        parameters.push({ label });
+      } else if (
+        Array.isArray(label) &&
+        label.length === 2 &&
+        typeof label[0] === "number" &&
+        typeof label[1] === "number"
+      ) {
+        parameters.push({ label: activeSig.label.slice(label[0], label[1]) });
+      }
+    }
+    const activeParameter =
+      typeof activeSig.activeParameter === "number"
+        ? Math.max(0, Math.floor(activeSig.activeParameter))
+        : typeof rec.activeParameter === "number"
+          ? Math.max(0, Math.floor(rec.activeParameter))
+          : undefined;
+    return {
+      label: activeSig.label,
+      ...(documentation ? { documentation } : {}),
+      ...(activeParameter !== undefined ? { activeParameter } : {}),
+      parameters,
+    };
+  });
+
+  const formatDocument: LspManager["Service"]["formatDocument"] = Effect.fn(
+    "LspManager.formatDocument",
+  )(function* (input) {
+    const { canonicalCwd, client } = yield* requireReadyClient(
+      "lsp.formatDocument",
+      input.cwd,
+      input.languageId,
+    );
+    if (client === null) return { edits: [] };
+    const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+    const raw = yield* client
+      .request(
+        "textDocument/formatting",
+        {
+          textDocument: { uri },
+          options: {
+            tabSize: input.tabSize ?? 2,
+            insertSpaces: input.insertSpaces ?? true,
+          },
+        },
+        5_000,
+      )
+      .pipe(Effect.orElseSucceed(() => null));
+    return { edits: normalizeTextEdits(raw) };
+  });
+
+  const codeActions: LspManager["Service"]["codeActions"] = Effect.fn("LspManager.codeActions")(
+    function* (input) {
+      const { canonicalCwd, client } = yield* requireReadyClient(
+        "lsp.codeActions",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return { actions: [] };
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      const raw = yield* client
+        .request(
+          "textDocument/codeAction",
+          {
+            textDocument: { uri },
+            range: input.range,
+            context: { diagnostics: [] },
+          },
+          5_000,
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!Array.isArray(raw)) return { actions: [] };
+      const actions: LspCodeAction[] = [];
+      for (const entry of raw.slice(0, 20)) {
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry as Record<string, unknown>;
+        const title = typeof rec.title === "string" ? rec.title.trim() : "";
+        if (!title) continue;
+        const editObj = rec.edit as Record<string, unknown> | undefined;
+        let rawEdits: unknown = null;
+        if (editObj && typeof editObj === "object") {
+          const changes = editObj.changes as Record<string, unknown> | undefined;
+          if (changes && Array.isArray(changes[uri])) {
+            rawEdits = changes[uri];
+          } else if (Array.isArray(editObj.documentChanges)) {
+            for (const change of editObj.documentChanges) {
+              if (!change || typeof change !== "object") continue;
+              const td = (change as { textDocument?: { uri?: unknown } }).textDocument;
+              if (td?.uri === uri && Array.isArray((change as { edits?: unknown }).edits)) {
+                rawEdits = (change as { edits: unknown[] }).edits;
+                break;
+              }
+            }
+          }
+        }
+        const edits = normalizeTextEdits(rawEdits);
+        if (edits.length === 0) continue;
+        const kind = typeof rec.kind === "string" && rec.kind.trim() ? rec.kind.trim() : undefined;
+        actions.push({
+          title,
+          ...(kind ? { kind } : {}),
+          edits,
+        });
+      }
+      return { actions };
+    },
+  );
 
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
@@ -902,6 +1105,9 @@ const make = Effect.gen(function* () {
     documentSymbols,
     completion,
     workspaceSymbols,
+    signatureHelp,
+    formatDocument,
+    codeActions,
     diagnostics,
     subscribeEvents,
   });

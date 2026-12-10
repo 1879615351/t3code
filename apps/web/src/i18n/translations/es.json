@@ -13090,6 +13090,8 @@
   "9dbf917dfdea46b5": "Definitions",
   "e960ce15aac00a65": "No references found",
   "926e7b91c75f13d4": "References",
+  "67537f6c6b5e4a3b": "Document already formatted",
+  "f73b5591b3f96aca": "No quick fixes available",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
   "3177301466bb7018": [["path"], " (read-only)"],
   "83764f25edbbb384": [["path"], " at ", ["ref"], " (read-only)"],

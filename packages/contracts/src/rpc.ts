@@ -191,11 +191,16 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  LspCodeActionsInput,
+  LspCodeActionsResult,
   LspCompletionResult,
   LspDiagnosticsInput,
   LspDiagnosticsResult,
   LspDocumentSymbolsInput,
   LspDocumentSymbolsResult,
+  LspFormatDocumentInput,
+  LspFormatDocumentResult,
+  LspSignatureHelpResult,
   LspWorkspaceSymbolsInput,
   LspWorkspaceSymbolsResult,
   LspEnsureServerInput,
@@ -648,6 +653,9 @@ export const WS_METHODS = {
   lspDocumentSymbols: "lsp.documentSymbols",
   lspCompletion: "lsp.completion",
   lspWorkspaceSymbols: "lsp.workspaceSymbols",
+  lspSignatureHelp: "lsp.signatureHelp",
+  lspFormatDocument: "lsp.formatDocument",
+  lspCodeActions: "lsp.codeActions",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2282,6 +2290,24 @@ const WsLspWorkspaceSymbolsRpc = Rpc.make(WS_METHODS.lspWorkspaceSymbols, {
   error: Schema.Union([LspError, EnvironmentAuthorizationError]),
 });
 
+const WsLspSignatureHelpRpc = Rpc.make(WS_METHODS.lspSignatureHelp, {
+  payload: LspPositionRequestInput,
+  success: LspSignatureHelpResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspFormatDocumentRpc = Rpc.make(WS_METHODS.lspFormatDocument, {
+  payload: LspFormatDocumentInput,
+  success: LspFormatDocumentResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspCodeActionsRpc = Rpc.make(WS_METHODS.lspCodeActions, {
+  payload: LspCodeActionsInput,
+  success: LspCodeActionsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3114,6 +3140,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspDocumentSymbolsRpc,
   WsLspCompletionRpc,
   WsLspWorkspaceSymbolsRpc,
+  WsLspSignatureHelpRpc,
+  WsLspFormatDocumentRpc,
+  WsLspCodeActionsRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

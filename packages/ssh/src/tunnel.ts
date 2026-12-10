@@ -1511,7 +1511,7 @@ const remoteLoginShellArgs = (args = "") => [
 
 const EXACT_SHA256 = /^[0-9a-f]{64}$/u;
 
-export function buildRemoteUploadProbeScript(archiveVersion: string): string {
+function buildRemoteUploadProbeScript(archiveVersion: string): string {
   const trimmed = archiveVersion.trim();
   if (!EXACT_ARCHIVE_VERSION.test(trimmed)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion: trimmed });
@@ -1523,7 +1523,7 @@ export function buildRemoteUploadProbeScript(archiveVersion: string): string {
   );
 }
 
-export function buildRemoteUploadInstallScript(input: {
+function buildRemoteUploadInstallScript(input: {
   readonly archiveVersion: string;
   readonly archiveName: string;
   readonly expectedSha256: string;

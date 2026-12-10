@@ -24,7 +24,7 @@ import type {
   LspTextEdit,
 } from "@t3tools/contracts";
 
-export function lspPositionAt(doc: Text, offset: number): LspPosition {
+function lspPositionAt(doc: Text, offset: number): LspPosition {
   const clamped = Math.max(0, Math.min(offset, doc.length));
   const line = doc.lineAt(clamped);
   return {
@@ -33,7 +33,7 @@ export function lspPositionAt(doc: Text, offset: number): LspPosition {
   };
 }
 
-export function lspRangeToOffsets(
+function lspRangeToOffsets(
   doc: Text,
   range: LspRange,
 ): { readonly from: number; readonly to: number } {

@@ -22,7 +22,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
-export const LOCAL_PROXY_INSTANCE_PREFIX = "local-proxy__";
+const LOCAL_PROXY_INSTANCE_PREFIX = "local-proxy__";
 export const LOCAL_PROXY_TOKEN_HEADER = "x-t3-local-proxy-token";
 
 export function isLocalProxyInstanceId(instanceId: string): boolean {

@@ -134,9 +134,9 @@ const make = Effect.gen(function* () {
       );
       return { token: proxyToken, providers: readyLocal };
     }),
-    verifyToken: Effect.fn("LocalAgentProxyHost.verifyToken")(function* (token) {
-      return typeof token === "string" && token.length > 0 && token === proxyToken;
-    }),
+    verifyToken: Effect.fn("LocalAgentProxyHost.verifyToken")((token) =>
+      Effect.succeed(typeof token === "string" && token.length > 0 && token === proxyToken),
+    ),
     openSession: Effect.fn("LocalAgentProxyHost.openSession")(function* (req) {
       if (req.remoteTarget) {
         yield* remoteWorkspaceBridge.registerTarget(req.remoteTarget).pipe(Effect.ignore);
@@ -186,19 +186,21 @@ const make = Effect.gen(function* () {
         providerSession: runtime.providerSession,
       };
     }),
-    getEventStream: Effect.fn("LocalAgentProxyHost.getEventStream")(function* (proxySessionId) {
-      const entry = sessions.get(proxySessionId);
-      if (!entry) return null;
-      return entry.runtime.events.pipe(
-        Stream.mapError(
-          (cause) =>
-            new LocalAgentProxyError({
-              operation: "localAgentProxy.events",
-              reason: cause instanceof Error ? cause.message : String(cause),
-            }),
-        ),
-      );
-    }),
+    getEventStream: Effect.fn("LocalAgentProxyHost.getEventStream")((proxySessionId) =>
+      Effect.sync(() => {
+        const entry = sessions.get(proxySessionId);
+        if (!entry) return null;
+        return entry.runtime.events.pipe(
+          Stream.mapError(
+            (cause) =>
+              new LocalAgentProxyError({
+                operation: "localAgentProxy.events",
+                reason: cause instanceof Error ? cause.message : String(cause),
+              }),
+          ),
+        );
+      }),
+    ),
     ensureThread: Effect.fn("LocalAgentProxyHost.ensureThread")(function* (proxySessionId, input) {
       const entry = yield* requireSession("localAgentProxy.ensureThread", proxySessionId);
       return yield* entry.runtime

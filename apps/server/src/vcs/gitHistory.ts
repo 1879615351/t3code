@@ -64,7 +64,7 @@ export function parseGitHistoryLog(
 }
 
 /** `%D` names: `HEAD -> main, tag: v1, origin/main` lists `main`, `tag: v1`, `origin/main`. */
-export function parseGitDecorations(decorations: string): string[] {
+function parseGitDecorations(decorations: string): string[] {
   return decorations
     .split(", ")
     .map((entry) => entry.trim())

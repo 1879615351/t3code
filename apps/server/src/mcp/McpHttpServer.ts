@@ -1583,9 +1583,9 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
-export const layerCodeToolkit = toolkitRegistration(CodeToolkit, CodeHandlers.layer);
+const layerCodeToolkit = toolkitRegistration(CodeToolkit, CodeHandlers.layer);
 
-export const layerRemoteWorkspaceToolkit = toolkitRegistration(
+const layerRemoteWorkspaceToolkit = toolkitRegistration(
   RemoteWorkspaceToolkit,
   RemoteWorkspaceHandlers.layer,
 );

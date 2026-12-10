@@ -74,33 +74,33 @@ const COMPILE_COMMANDS_CANDIDATE_DIRS = [
   ".build",
 ] as const;
 
-export const discoverCompileCommandsDirs = Effect.fn("LspRegistry.discoverCompileCommandsDirs")(
-  function* (cwd: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const found: Array<{ readonly dir: string; readonly mtimeMs: number }> = [];
-    for (const rel of COMPILE_COMMANDS_CANDIDATE_DIRS) {
-      const candidateDir = rel === "." ? cwd : path.join(cwd, rel);
-      const file = path.join(candidateDir, "compile_commands.json");
-      const stat = yield* fs.stat(file).pipe(Effect.option);
-      if (Option.isSome(stat) && stat.value.type === "File") {
-        const mtimeMs = Option.match(stat.value.mtime, {
-          onNone: () => 0,
-          onSome: (date) => date.getTime(),
-        });
-        found.push({ dir: candidateDir, mtimeMs });
-      }
+const discoverCompileCommandsDirs = Effect.fn("LspRegistry.discoverCompileCommandsDirs")(function* (
+  cwd: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const found: Array<{ readonly dir: string; readonly mtimeMs: number }> = [];
+  for (const rel of COMPILE_COMMANDS_CANDIDATE_DIRS) {
+    const candidateDir = rel === "." ? cwd : path.join(cwd, rel);
+    const file = path.join(candidateDir, "compile_commands.json");
+    const stat = yield* fs.stat(file).pipe(Effect.option);
+    if (Option.isSome(stat) && stat.value.type === "File") {
+      const mtimeMs = Option.match(stat.value.mtime, {
+        onNone: () => 0,
+        onSome: (date) => date.getTime(),
+      });
+      found.push({ dir: candidateDir, mtimeMs });
     }
-    found.sort((a, b) => {
-      if (a.dir === cwd) return -1;
-      if (b.dir === cwd) return 1;
-      return b.mtimeMs - a.mtimeMs;
-    });
-    return found.map((entry) => entry.dir);
-  },
-);
+  }
+  found.sort((a, b) => {
+    if (a.dir === cwd) return -1;
+    if (b.dir === cwd) return 1;
+    return b.mtimeMs - a.mtimeMs;
+  });
+  return found.map((entry) => entry.dir);
+});
 
-export const discoverCudaPath = Effect.fn("LspRegistry.discoverCudaPath")(function* (
+const discoverCudaPath = Effect.fn("LspRegistry.discoverCudaPath")(function* (
   env: NodeJS.ProcessEnv,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -138,58 +138,60 @@ const CONDA_ROOT_CANDIDATES = (homeDir: string) => [
   "/opt/conda/envs",
 ];
 
-export const discoverPythonInterpreters = Effect.fn("LspRegistry.discoverPythonInterpreters")(
-  function* (cwd: string, env: NodeJS.ProcessEnv, homeDir = NodeOS.homedir()) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const seen = new Set<string>();
-    const results: LspPythonEnvironmentCandidate[] = [];
+const discoverPythonInterpreters = Effect.fn("LspRegistry.discoverPythonInterpreters")(function* (
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  homeDir = NodeOS.homedir(),
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const seen = new Set<string>();
+  const results: LspPythonEnvironmentCandidate[] = [];
 
-    const addIfExists = Effect.fnUntraced(function* (candidatePath: string, label: string) {
-      if (seen.has(candidatePath)) return;
-      const exists = yield* fs.exists(candidatePath).pipe(Effect.orElseSucceed(() => false));
-      if (!exists) return;
-      seen.add(candidatePath);
-      results.push({ path: candidatePath, label });
-    });
+  const addIfExists = Effect.fnUntraced(function* (candidatePath: string, label: string) {
+    if (seen.has(candidatePath)) return;
+    const exists = yield* fs.exists(candidatePath).pipe(Effect.orElseSucceed(() => false));
+    if (!exists) return;
+    seen.add(candidatePath);
+    results.push({ path: candidatePath, label });
+  });
 
-    const platform = yield* HostProcess.Platform;
-    const pyName = platform === "win32" ? "python.exe" : "python";
-    const binSub = platform === "win32" ? "Scripts" : "bin";
+  const platform = yield* HostProcess.Platform;
+  const pyName = platform === "win32" ? "python.exe" : "python";
+  const binSub = platform === "win32" ? "Scripts" : "bin";
 
-    yield* addIfExists(path.join(cwd, ".venv", binSub, pyName), ".venv");
-    yield* addIfExists(path.join(cwd, "venv", binSub, pyName), "venv");
+  yield* addIfExists(path.join(cwd, ".venv", binSub, pyName), ".venv");
+  yield* addIfExists(path.join(cwd, "venv", binSub, pyName), "venv");
 
-    if (env.VIRTUAL_ENV?.trim()) {
-      const venvDir = env.VIRTUAL_ENV.trim();
-      yield* addIfExists(path.join(venvDir, binSub, pyName), `venv:${path.basename(venvDir)}`);
+  if (env.VIRTUAL_ENV?.trim()) {
+    const venvDir = env.VIRTUAL_ENV.trim();
+    yield* addIfExists(path.join(venvDir, binSub, pyName), `venv:${path.basename(venvDir)}`);
+  }
+  if (env.CONDA_PREFIX?.trim()) {
+    const condaDir = env.CONDA_PREFIX.trim();
+    yield* addIfExists(path.join(condaDir, binSub, pyName), `conda:${path.basename(condaDir)}`);
+  }
+
+  for (const envsDir of CONDA_ROOT_CANDIDATES(homeDir)) {
+    const entries = yield* fs
+      .readDirectory(envsDir)
+      .pipe(Effect.orElseSucceed(() => [] as string[]));
+    for (const name of entries.slice(0, 32)) {
+      yield* addIfExists(path.join(envsDir, name, binSub, pyName), `conda:${name}`);
     }
-    if (env.CONDA_PREFIX?.trim()) {
-      const condaDir = env.CONDA_PREFIX.trim();
-      yield* addIfExists(path.join(condaDir, binSub, pyName), `conda:${path.basename(condaDir)}`);
-    }
+  }
 
-    for (const envsDir of CONDA_ROOT_CANDIDATES(homeDir)) {
-      const entries = yield* fs
-        .readDirectory(envsDir)
-        .pipe(Effect.orElseSucceed(() => [] as string[]));
-      for (const name of entries.slice(0, 32)) {
-        yield* addIfExists(path.join(envsDir, name, binSub, pyName), `conda:${name}`);
-      }
+  const pathEntries = (env.PATH ?? "").split(path.sep === "\\" ? ";" : ":").filter(Boolean);
+  for (const binDir of pathEntries) {
+    const candidate = path.join(binDir, platform === "win32" ? "python.exe" : "python3");
+    if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+      yield* addIfExists(candidate, "system");
+      break;
     }
+  }
 
-    const pathEntries = (env.PATH ?? "").split(path.sep === "\\" ? ";" : ":").filter(Boolean);
-    for (const binDir of pathEntries) {
-      const candidate = path.join(binDir, platform === "win32" ? "python.exe" : "python3");
-      if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-        yield* addIfExists(candidate, "system");
-        break;
-      }
-    }
-
-    return results;
-  },
-);
+  return results;
+});
 
 export const discoverWorkspaceEnvironments = Effect.fn("LspRegistry.discoverWorkspaceEnvironments")(
   function* (

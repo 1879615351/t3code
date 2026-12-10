@@ -52,11 +52,6 @@ export function rememberIdeEditor(cacheKey: string, view: EditorView): void {
   }
 }
 
-/** Drops kept editor state, for a tab that closed. */
-export function forgetIdeEditor(cacheKey: string): void {
-  editorCache.delete(cacheKey);
-}
-
 const fromOutside = Annotation.define<boolean>();
 
 export const isOutsideChange = (transaction: Transaction) =>

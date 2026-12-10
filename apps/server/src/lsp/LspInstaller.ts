@@ -84,7 +84,7 @@ export interface LspInstallerOptions {
   readonly storageRoot?: string;
 }
 
-export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstallerOptions = {}) {
+const make = Effect.fn("LspInstaller.make")(function* (options: LspInstallerOptions = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

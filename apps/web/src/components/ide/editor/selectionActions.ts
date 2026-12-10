@@ -22,7 +22,7 @@ export interface IdeSelectionActionsConfig {
   readonly onAddToChat: (selection: IdeEditorSelection) => void;
 }
 
-export function readIdeEditorSelection(state: EditorState): IdeEditorSelection | null {
+function readIdeEditorSelection(state: EditorState): IdeEditorSelection | null {
   const range = state.selection.main;
   if (range.empty) return null;
   const startLine = state.doc.lineAt(range.from).number;

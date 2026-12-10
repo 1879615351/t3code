@@ -4,7 +4,6 @@ import {
   type LspCodeActionsResult,
   type LspCompletionResult,
   type LspDiagnosticsEntry,
-  type LspDocumentSymbol,
   type LspFormatDocumentResult,
   type LspHoverResult,
   type LspInlayHintsResult,
@@ -31,7 +30,7 @@ import { lspEnvironment } from "~/state/lsp";
 
 import { type IdeLanguageId, ideLanguageForPath } from "./editor/languages";
 
-export function lspLanguageForIdeLanguage(language: IdeLanguageId): LspLanguageId | null {
+function lspLanguageForIdeLanguage(language: IdeLanguageId): LspLanguageId | null {
   switch (language) {
     case "cpp":
       return "cpp";
@@ -256,23 +255,6 @@ export async function runLspHover(input: {
     },
   });
   return result._tag === "Success" ? result.value : null;
-}
-
-export async function runLspDocumentSymbols(input: {
-  readonly environmentId: EnvironmentId;
-  readonly cwd: string;
-  readonly path: string;
-  readonly languageId: LspLanguageId;
-}): Promise<ReadonlyArray<LspDocumentSymbol>> {
-  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.fetchDocumentSymbols, {
-    environmentId: input.environmentId,
-    input: {
-      cwd: input.cwd,
-      path: input.path,
-      languageId: input.languageId,
-    },
-  });
-  return result._tag === "Success" ? result.value.symbols : [];
 }
 
 export async function runLspCompletion(input: {

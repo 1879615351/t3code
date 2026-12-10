@@ -90,7 +90,7 @@ function parseContentLength(headerText: string): number | null {
   return null;
 }
 
-export function extractLspFrames(buffer: Uint8Array): {
+function extractLspFrames(buffer: Uint8Array): {
   readonly messages: ReadonlyArray<JsonRpcMessage>;
   readonly remainder: Uint8Array;
 } {
@@ -149,7 +149,7 @@ function normalizeSeverity(raw: unknown): LspDiagnosticSeverity {
   }
 }
 
-export function normalizeDiagnostics(raw: unknown): ReadonlyArray<LspDiagnostic> {
+function normalizeDiagnostics(raw: unknown): ReadonlyArray<LspDiagnostic> {
   if (!Array.isArray(raw)) return [];
   const results: LspDiagnostic[] = [];
   for (const item of raw) {

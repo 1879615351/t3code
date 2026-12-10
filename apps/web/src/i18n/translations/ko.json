@@ -12329,7 +12329,7 @@
   "42815c48621fa2af": "Remote / Host Processes",
   "b5793940cb4f7c4e": "GPU only",
   "1208e3590669b926": "No matching processes.",
-  "9bb566fee036ffc5": "Search files, :line to jump, or #symbol across workspace…",
+  "3cb31c064a5308d7": "Search files, :line, @symbol in file, or #symbol across workspace…",
   "8d31c00f87a9640a": "Open a file first to jump to a line.",
   "bbe3872901ccbe09": [
     "Go to line ",
@@ -12360,6 +12360,8 @@
       }
     }
   ],
+  "67b7597dc880dcc3": "Open a C++, CUDA, or Python file first to jump to its symbols.",
+  "adf1cdadddbedb04": "No matching symbols in this file.",
   "d3343ec3effa94e8": "Searching workspace symbols…",
   "4c3fb0233a9564bd": "No matching workspace symbols. Open a C++, CUDA, or Python file to warm LSP.",
   "db3787bf04336c52": "Searching files…",

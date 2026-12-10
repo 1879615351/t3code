@@ -3,6 +3,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 
 import {
   type IdeCursorInfo,
@@ -39,10 +40,14 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
   const { cacheKey, path, contents, readOnly, dark, reveal } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const wordWrap = useIdeWorkspaceStore((state) => state.wordWrap);
+  const editorFontSize = useIdeWorkspaceStore((state) => state.editorFontSize);
   const [compartments] = useState(() => ({
     theme: new Compartment(),
     readOnly: new Compartment(),
     language: new Compartment(),
+    wordWrap: new Compartment(),
+    fontSize: new Compartment(),
   }));
   const handleChange = useStableCallback((next: string) => props.onChange?.(next));
   const handleSave = useStableCallback(() => props.onSave?.());
@@ -64,6 +69,8 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
       compartments.theme.of(ideEditorTheme(dark)),
       compartments.readOnly.of(EditorState.readOnly.of(readOnly)),
       compartments.language.of(loadedIdeLanguage(language) ?? []),
+      compartments.wordWrap.of(wordWrap ? EditorView.lineWrapping : []),
+      compartments.fontSize.of(EditorView.theme({ "&": { fontSize: `${editorFontSize}px` } })),
       keymap.of([
         {
           key: "Mod-s",
@@ -123,6 +130,22 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
       effects: compartments.readOnly.reconfigure(EditorState.readOnly.of(readOnly)),
     });
   }, [compartments, readOnly]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles CodeMirror line wrapping when user switches word wrap
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: compartments.wordWrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [compartments, wordWrap]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates CodeMirror font size when user zooms editor typography
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: compartments.fontSize.reconfigure(
+        EditorView.theme({ "&": { fontSize: `${editorFontSize}px` } }),
+      ),
+    });
+  }, [compartments, editorFontSize]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies file contents that changed outside this editor, such as an agent's edit
   useEffect(() => {

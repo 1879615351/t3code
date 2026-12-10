@@ -773,6 +773,13 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers IDE keyboard shortcuts (Cmd/Ctrl+P Quick Open, Ctrl+G Go to Line, Alt+Left/Right navigation) on window while mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === "o") {
+          event.preventDefault();
+          setQuickOpenState({ open: true, initialQuery: "@" });
+          return;
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
         const lower = event.key.toLowerCase();
         if (lower === "p") {
@@ -785,6 +792,21 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
           setQuickOpenState({ open: true, initialQuery: "#" });
           return;
         }
+        if (event.key === "=" || event.key === "+") {
+          event.preventDefault();
+          useIdeWorkspaceStore.getState().adjustEditorFontSize(1);
+          return;
+        }
+        if (event.key === "-") {
+          event.preventDefault();
+          useIdeWorkspaceStore.getState().adjustEditorFontSize(-1);
+          return;
+        }
+        if (event.key === "0") {
+          event.preventDefault();
+          useIdeWorkspaceStore.getState().setEditorFontSize(13);
+          return;
+        }
       }
       if (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
         if (event.key.toLowerCase() === "g") {
@@ -794,6 +816,11 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
         }
       }
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key.toLowerCase() === "z") {
+          event.preventDefault();
+          useIdeWorkspaceStore.getState().toggleWordWrap();
+          return;
+        }
         if (event.key === "ArrowLeft") {
           event.preventDefault();
           navigateHistory(-1);

@@ -1,4 +1,10 @@
-import type { EnvironmentId, LspLocation, LspWorkspaceSymbol } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  LspDocumentSymbol,
+  LspLocation,
+  LspWorkspaceSymbol,
+} from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { CodeIcon, CornerDownLeftIcon, FileCode2Icon, HashIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -7,10 +13,12 @@ import { Dialog, DialogPopup } from "~/components/ui/dialog";
 import { Spinner } from "~/components/ui/spinner";
 import type { IdeTabSpec } from "~/ideWorkspaceStore";
 import { cn } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { lspEnvironment } from "~/state/lsp";
 import { useProjectPathSearch } from "~/state/queries";
 
 import { pathBaseName } from "./idePaths";
-import { runLspWorkspaceSymbols } from "./useIdeLsp";
+import { lspLanguageForPath, runLspWorkspaceSymbols } from "./useIdeLsp";
 
 export interface IdeQuickOpenDialogProps {
   readonly open: boolean;
@@ -26,7 +34,7 @@ export interface IdeQuickOpenDialogProps {
 }
 
 interface ParsedQuickOpenQuery {
-  readonly mode: "line" | "symbol" | "file";
+  readonly mode: "line" | "symbol" | "doc-symbol" | "file";
   readonly fileQuery: string;
   readonly symbolQuery: string;
   readonly line: number | undefined;
@@ -46,6 +54,14 @@ function parseQuickOpenQuery(raw: string): ParsedQuickOpenQuery {
       fileQuery: "",
       symbolQuery: "",
       line: Number.isFinite(num) && num > 0 ? num : undefined,
+    };
+  }
+  if (trimmed.startsWith("@")) {
+    return {
+      mode: "doc-symbol",
+      fileQuery: "",
+      symbolQuery: trimmed.slice(1).trim(),
+      line: undefined,
     };
   }
   if (trimmed.startsWith("#")) {
@@ -79,6 +95,10 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
     readonly loading: boolean;
     readonly items: ReadonlyArray<LspWorkspaceSymbol>;
   }>({ query: "", loading: false, items: [] });
+  const [docSymbolsState, setDocSymbolsState] = useState<{
+    readonly loading: boolean;
+    readonly items: ReadonlyArray<LspDocumentSymbol>;
+  }>({ loading: false, items: [] });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM element on mount
   useEffect(() => {
@@ -120,6 +140,37 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
     };
   }, [parsed.mode, parsed.symbolQuery, props.environmentId, props.cwd]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads LSP document symbols when query starts with '@'
+  useEffect(() => {
+    if (parsed.mode !== "doc-symbol" || !props.activeFilePath) return;
+    const lang = lspLanguageForPath(props.activeFilePath);
+    if (!lang) return;
+    let cancelled = false;
+    const path = props.activeFilePath;
+    void runAtomCommand(appAtomRegistry, lspEnvironment.fetchDocumentSymbols, {
+      environmentId: props.environmentId,
+      input: { cwd: props.cwd, path, languageId: lang },
+    }).then((res) => {
+      if (cancelled) return;
+      setDocSymbolsState({
+        loading: false,
+        items: res._tag === "Success" ? res.value.symbols : [],
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [parsed.mode, props.activeFilePath, props.environmentId, props.cwd]);
+
+  const filteredDocSymbols =
+    parsed.mode === "doc-symbol"
+      ? docSymbolsState.items.filter((sym) =>
+          parsed.symbolQuery.length === 0
+            ? true
+            : sym.name.toLowerCase().includes(parsed.symbolQuery.toLowerCase()),
+        )
+      : [];
+
   const openFilePaths = props.openTabs
     .filter((tab): tab is Extract<IdeTabSpec, { kind: "file" }> => tab.kind === "file")
     .map((tab) => tab.relativePath);
@@ -145,7 +196,12 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
     return result;
   })();
 
-  const activeListLength = parsed.mode === "symbol" ? symbolsState.items.length : items.length;
+  const activeListLength =
+    parsed.mode === "symbol"
+      ? symbolsState.items.length
+      : parsed.mode === "doc-symbol"
+        ? filteredDocSymbols.length
+        : items.length;
   const clampedIndex = activeListLength === 0 ? 0 : Math.min(selectedIndex, activeListLength - 1);
 
   const submit = (index = clampedIndex) => {
@@ -154,6 +210,13 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
         props.onGoToLine(parsed.line);
         props.onOpenChange(false);
       }
+      return;
+    }
+    if (parsed.mode === "doc-symbol") {
+      const sym = filteredDocSymbols[index];
+      if (!sym) return;
+      props.onGoToLine(sym.selectionRange.start.line + 1);
+      props.onOpenChange(false);
       return;
     }
     if (parsed.mode === "symbol") {
@@ -214,7 +277,7 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
               props.onOpenChange(false);
             }
           }}
-          placeholder={gt`Search files, :line to jump, or #symbol across workspace…`}
+          placeholder={gt`Search files, :line, @symbol in file, or #symbol across workspace…`}
           className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
         {isBusy ? <Spinner className="size-3.5" /> : null}
@@ -245,6 +308,48 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
               <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
           </div>
+        ) : parsed.mode === "doc-symbol" ? (
+          filteredDocSymbols.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+              {props.activeFilePath === null ? (
+                <T>Open a C++, CUDA, or Python file first to jump to its symbols.</T>
+              ) : (
+                <T>No matching symbols in this file.</T>
+              )}
+            </div>
+          ) : (
+            <ul className="space-y-0.5">
+              {filteredDocSymbols.map((sym, idx) => {
+                const selected = idx === clampedIndex;
+                return (
+                  <li
+                    key={`${sym.name}:${sym.selectionRange.start.line}:${sym.selectionRange.start.character}`}
+                  >
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs",
+                        selected
+                          ? "bg-accent text-foreground"
+                          : "text-foreground/90 hover:bg-accent/60",
+                      )}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => submit(idx)}
+                    >
+                      <CodeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="shrink-0 font-medium">{sym.name}</span>
+                      <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                        {sym.kind}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-right font-mono text-3xs text-muted-foreground">
+                        :{sym.selectionRange.start.line + 1}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
         ) : parsed.mode === "symbol" ? (
           symbolsState.items.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-muted-foreground">

@@ -57,6 +57,8 @@ interface IdeWorkspaceStore {
   readonly showInlineBlame: boolean;
   readonly showInlayHints: boolean;
   readonly formatOnSave: boolean;
+  readonly wordWrap: boolean;
+  readonly editorFontSize: number;
   readonly splitRatio: number;
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
   /** Not persisted: a reload should not jump the editor again. */
@@ -70,6 +72,9 @@ interface IdeWorkspaceStore {
   readonly toggleInlineBlame: () => void;
   readonly toggleInlayHints: () => void;
   readonly toggleFormatOnSave: () => void;
+  readonly toggleWordWrap: () => void;
+  readonly setEditorFontSize: (size: number) => void;
+  readonly adjustEditorFontSize: (delta: number) => void;
   readonly openTab: (
     workspaceKey: string,
     spec: IdeTabSpec,
@@ -189,6 +194,8 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       showInlineBlame: true,
       showInlayHints: true,
       formatOnSave: false,
+      wordWrap: false,
+      editorFontSize: 13,
       splitRatio: 0.5,
       byWorkspace: {},
       reveal: null,
@@ -202,6 +209,13 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
       toggleInlayHints: () => set((state) => ({ showInlayHints: !state.showInlayHints })),
       toggleFormatOnSave: () => set((state) => ({ formatOnSave: !state.formatOnSave })),
+      toggleWordWrap: () => set((state) => ({ wordWrap: !state.wordWrap })),
+      setEditorFontSize: (size) =>
+        set({ editorFontSize: Math.max(10, Math.min(24, Math.round(size))) }),
+      adjustEditorFontSize: (delta) =>
+        set((state) => ({
+          editorFontSize: Math.max(10, Math.min(24, Math.round(state.editorFontSize + delta))),
+        })),
       openTab: (workspaceKey, spec, options = {}) =>
         set((state) => {
           const preview = options.preview === true;
@@ -330,6 +344,8 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         showInlineBlame,
         showInlayHints,
         formatOnSave,
+        wordWrap,
+        editorFontSize,
         splitRatio,
         byWorkspace,
       }) => ({
@@ -340,6 +356,8 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         showInlineBlame,
         showInlayHints,
         formatOnSave,
+        wordWrap,
+        editorFontSize,
         splitRatio,
         byWorkspace,
       }),

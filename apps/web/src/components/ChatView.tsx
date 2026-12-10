@@ -4063,6 +4063,24 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
+        {ideActive && ideRemoteBridge !== null ? (
+          <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border/60 bg-primary/5 px-3 text-3xs text-muted-foreground">
+            <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 font-medium text-primary">
+              {ideRemoteBridge.label}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+              {ideRemoteBridge.cwd}
+            </span>
+            <button
+              type="button"
+              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              onClick={() => useIdeWorkspaceStore.getState().setRemoteBridgeOverride(null)}
+            >
+              {gt`Detach`}
+            </button>
+          </div>
+        ) : null}
+
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{

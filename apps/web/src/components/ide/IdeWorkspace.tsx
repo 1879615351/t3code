@@ -288,18 +288,22 @@ function IdeEnvironmentStatusPill(props: {
     const previousPrompt = previousDraft?.prompt.trim() ?? "";
     const previousComments = previousDraft?.reviewComments ?? [];
 
-    const existingLocalProject = readProjects().find(
-      (project) => project.environmentId === primaryEnvironmentId,
-    );
-    let targetProjectId = existingLocalProject?.id ?? null;
-    if (targetProjectId === null) {
-      const ensured = await runAtomCommand(appAtomRegistry, projectEnvironment.openScratch, {
-        environmentId: primaryEnvironmentId,
-        input: {},
-      });
-      if (ensured._tag === "Success") {
-        targetProjectId = ensured.value.id;
-      }
+    let targetProjectId: typeof readProjects extends () => ReadonlyArray<infer P>
+      ? P extends { readonly id: infer Id }
+        ? Id | null
+        : null
+      : null = null;
+    const ensured = await runAtomCommand(appAtomRegistry, projectEnvironment.openScratch, {
+      environmentId: primaryEnvironmentId,
+      input: {},
+    });
+    if (ensured._tag === "Success") {
+      targetProjectId = ensured.value.id;
+    } else {
+      const existingLocalProject = readProjects().find(
+        (project) => project.environmentId === primaryEnvironmentId,
+      );
+      targetProjectId = existingLocalProject?.id ?? null;
     }
     if (targetProjectId !== null) {
       const opened = await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));

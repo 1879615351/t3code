@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -29,8 +29,7 @@ function makeProvider(
   overrides: Partial<ServerProvider> & { instanceId: ProviderInstanceId },
 ): ServerProvider {
   return {
-    provider: "claudeAgent",
-    driver: "claudeAgent",
+    driver: ProviderDriverKind.make("claudeAgent"),
     displayName: "Claude Code",
     enabled: true,
     installed: true,
@@ -68,8 +67,7 @@ describe("RemoteLocalProxyStore", () => {
           }),
           makeProvider({
             instanceId: ProviderInstanceId.make("codex"),
-            driver: "codex",
-            provider: "codex",
+            driver: ProviderDriverKind.make("codex"),
             displayName: "Codex",
             status: "error",
           }),

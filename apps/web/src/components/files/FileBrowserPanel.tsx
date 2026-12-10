@@ -8,15 +8,24 @@ import type {
 } from "@pierre/trees";
 import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { T, useGT, useMessages, Var } from "gt-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, FilePlusIcon, FolderPlusIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
@@ -27,6 +36,8 @@ import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { projectEnvironment } from "~/state/projects";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
@@ -221,6 +232,35 @@ export default function FileBrowserPanel({
   // path update scrolls to it again until the user takes over the scroll position.
   const followedRevealRef = useRef<string | null>(null);
 
+  const [fileActionDialog, setFileActionDialog] = useState<
+    | { readonly kind: "new-file"; readonly baseDir: string }
+    | { readonly kind: "new-folder"; readonly baseDir: string }
+    | { readonly kind: "rename"; readonly fromPath: string }
+    | { readonly kind: "delete"; readonly targetPath: string; readonly isDirectory: boolean }
+    | null
+  >(null);
+  const [fileActionInput, setFileActionInput] = useState("");
+  const [fileActionBusy, setFileActionBusy] = useState(false);
+
+  const openFileAction = useStableCallback(
+    (
+      action:
+        | { readonly kind: "new-file"; readonly baseDir: string }
+        | { readonly kind: "new-folder"; readonly baseDir: string }
+        | { readonly kind: "rename"; readonly fromPath: string }
+        | { readonly kind: "delete"; readonly targetPath: string; readonly isDirectory: boolean },
+    ) => {
+      setFileActionDialog(action);
+      if (action.kind === "new-file" || action.kind === "new-folder") {
+        setFileActionInput(action.baseDir ? `${action.baseDir}/` : "");
+      } else if (action.kind === "rename") {
+        setFileActionInput(action.fromPath);
+      } else {
+        setFileActionInput("");
+      }
+    },
+  );
+
   // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
   const contextMenuPointerRef = useRef<{
     x: number;
@@ -255,12 +295,26 @@ export default function FileBrowserPanel({
         onOpenFilePreview !== undefined &&
         entryKindsRef.current.get(relativePath) === "file" &&
         isMarkdownPreviewFile(relativePath);
+      const parentDir =
+        item.kind === "directory"
+          ? relativePath
+          : relativePath.includes("/")
+            ? relativePath.slice(0, relativePath.lastIndexOf("/"))
+            : "";
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(!hostFolder
+              ? [
+                  { id: "new-file", label: gt`New file…` },
+                  { id: "new-folder", label: gt`New folder…` },
+                  { id: "rename", label: gt`Rename…` },
+                  { id: "delete", label: gt`Delete…`, destructive: true },
+                ]
+              : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
@@ -273,6 +327,26 @@ export default function FileBrowserPanel({
           pointerIsFresh ? pointer.source : undefined,
         );
         if (clicked === null) return;
+        if (clicked === "new-file") {
+          openFileAction({ kind: "new-file", baseDir: parentDir });
+          return;
+        }
+        if (clicked === "new-folder") {
+          openFileAction({ kind: "new-folder", baseDir: parentDir });
+          return;
+        }
+        if (clicked === "rename") {
+          openFileAction({ kind: "rename", fromPath: relativePath });
+          return;
+        }
+        if (clicked === "delete") {
+          openFileAction({
+            kind: "delete",
+            targetPath: relativePath,
+            isDirectory: item.kind === "directory",
+          });
+          return;
+        }
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
@@ -678,6 +752,38 @@ export default function FileBrowserPanel({
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
+        {!hostFolder ? (
+          <>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`New file`}
+                  onClick={() => openFileAction({ kind: "new-file", baseDir: "" })}
+                />
+              }
+              label={gt`New file`}
+            >
+              <FilePlusIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`New folder`}
+                  onClick={() => openFileAction({ kind: "new-folder", baseDir: "" })}
+                />
+              }
+              label={gt`New folder`}
+            >
+              <FolderPlusIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+          </>
+        ) : null}
         {directoryPaths.length > 0 && !hostFolder ? (
           <SharedTooltipTrigger
             render={
@@ -774,6 +880,147 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      <Dialog
+        open={fileActionDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !fileActionBusy) setFileActionDialog(null);
+        }}
+      >
+        <DialogPopup className="max-w-md">
+          {fileActionDialog ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (fileActionBusy) return;
+                const trimmed = fileActionInput.trim().replace(/^\/+/u, "");
+                if (fileActionDialog.kind !== "delete" && !trimmed) return;
+                setFileActionBusy(true);
+                void (async () => {
+                  try {
+                    if (fileActionDialog.kind === "new-file") {
+                      const res = await runAtomCommand(
+                        appAtomRegistry,
+                        projectEnvironment.writeFile,
+                        {
+                          environmentId,
+                          input: { cwd, relativePath: trimmed, contents: "" },
+                        },
+                      );
+                      if (res._tag === "Failure") throw Cause.squash(res.cause);
+                      handleRefresh();
+                      onOpenFile(panelPath(res.value.relativePath), "kept");
+                    } else if (fileActionDialog.kind === "new-folder") {
+                      const res = await runAtomCommand(
+                        appAtomRegistry,
+                        projectEnvironment.createFolder,
+                        {
+                          environmentId,
+                          input: { cwd, relativePath: trimmed },
+                        },
+                      );
+                      if (res._tag === "Failure") throw Cause.squash(res.cause);
+                      handleRefresh();
+                    } else if (fileActionDialog.kind === "rename") {
+                      const res = await runAtomCommand(
+                        appAtomRegistry,
+                        projectEnvironment.renameEntry,
+                        {
+                          environmentId,
+                          input: {
+                            cwd,
+                            fromRelativePath: fileActionDialog.fromPath,
+                            toRelativePath: trimmed,
+                          },
+                        },
+                      );
+                      if (res._tag === "Failure") throw Cause.squash(res.cause);
+                      handleRefresh();
+                    } else {
+                      const res = await runAtomCommand(
+                        appAtomRegistry,
+                        projectEnvironment.deleteEntry,
+                        {
+                          environmentId,
+                          input: { cwd, relativePath: fileActionDialog.targetPath },
+                        },
+                      );
+                      if (res._tag === "Failure") throw Cause.squash(res.cause);
+                      handleRefresh();
+                    }
+                    setFileActionDialog(null);
+                  } catch (err) {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`File operation failed`,
+                      description: thrownErrorMessage(err, m) ?? gt`An error occurred.`,
+                    });
+                  } finally {
+                    setFileActionBusy(false);
+                  }
+                })();
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>
+                  {fileActionDialog.kind === "new-file" ? (
+                    <T>New file</T>
+                  ) : fileActionDialog.kind === "new-folder" ? (
+                    <T>New folder</T>
+                  ) : fileActionDialog.kind === "rename" ? (
+                    <T>Rename</T>
+                  ) : (
+                    <T>Delete entry</T>
+                  )}
+                </DialogTitle>
+              </DialogHeader>
+              <DialogPanel>
+                {fileActionDialog.kind === "delete" ? (
+                  <p className="text-sm text-muted-foreground">
+                    <T>
+                      Permanently delete{" "}
+                      <span className="font-mono text-foreground">
+                        <Var>{fileActionDialog.targetPath}</Var>
+                      </span>
+                      ? This cannot be undone.
+                    </T>
+                  </p>
+                ) : (
+                  <Input
+                    autoFocus
+                    value={fileActionInput}
+                    onChange={(event) => setFileActionInput(event.target.value)}
+                    placeholder={
+                      fileActionDialog.kind === "new-folder"
+                        ? gt`path/to/folder`
+                        : gt`path/to/file.cpp`
+                    }
+                  />
+                )}
+              </DialogPanel>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={fileActionBusy}
+                  onClick={() => setFileActionDialog(null)}
+                >
+                  <T>Cancel</T>
+                </Button>
+                <Button
+                  type="submit"
+                  variant={fileActionDialog.kind === "delete" ? "destructive" : "default"}
+                  disabled={
+                    fileActionBusy ||
+                    (fileActionDialog.kind !== "delete" && fileActionInput.trim().length === 0)
+                  }
+                >
+                  {fileActionDialog.kind === "delete" ? <T>Delete</T> : <T>Confirm</T>}
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

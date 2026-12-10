@@ -1,4 +1,5 @@
 import {
+  Code2Icon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -18,6 +19,10 @@ import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
+const preloadIdeWorkspace = () => {
+  void import("../ide/IdeWorkspace");
+};
+
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
 
@@ -25,6 +30,10 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  showIdeControl?: boolean;
+  ideAvailable?: boolean;
+  ideActive?: boolean;
+  ideShortcutLabel?: string | null;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -36,6 +45,7 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  onToggleIde?: () => void;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -45,6 +55,10 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  showIdeControl = false,
+  ideAvailable = false,
+  ideActive = false,
+  ideShortcutLabel = null,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -56,6 +70,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  onToggleIde,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -98,6 +113,38 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {showIdeControl && onToggleIde ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={
+            ideAvailable
+              ? ideShortcutLabel
+                ? ideActive
+                  ? gt`Switch to chat mode (${{ shortcut: ideShortcutLabel }})`
+                  : gt`Switch to IDE mode (${{ shortcut: ideShortcutLabel }})`
+                : ideActive
+                  ? gt`Switch to chat mode`
+                  : gt`Switch to IDE mode`
+              : gt`IDE mode is unavailable`
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={ideActive}
+            onPointerEnter={ideAvailable ? preloadIdeWorkspace : undefined}
+            onFocus={ideAvailable ? preloadIdeWorkspace : undefined}
+            onPressedChange={onToggleIde}
+            aria-label={gt`Toggle IDE mode`}
+            data-ide-mode-toggle
+            variant="ghost"
+            size="sm"
+            disabled={!ideAvailable}
+          >
+            <Code2Icon className="size-4" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}

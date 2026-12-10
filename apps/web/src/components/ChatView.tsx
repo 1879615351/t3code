@@ -161,8 +161,10 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy"
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
+  lazy,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -221,6 +223,12 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../hooks/useResizableWidth";
+import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
+import { Spinner } from "./ui/spinner";
+
+const LazyIdeWorkspace = lazy(() => import("./ide/IdeWorkspace"));
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
@@ -1304,6 +1312,29 @@ export default function ChatView(props: ChatViewProps) {
   if (anchorRunSettled) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
+  const activeThreadEnvironmentId = activeThread?.environmentId;
+  const activeThreadProjectId = activeThread?.projectId;
+  const activeProjectRef =
+    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
+      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
+      : null;
+  const activeProject = useProject(activeProjectRef);
+  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const ideMode = useIdeWorkspaceStore((state) => state.mode);
+  const ideCwd = workspacePath ?? null;
+  const ideAvailable = !embedded && ideCwd !== null && !prefersPlanSidebarSheet;
+  const ideActive = ideAvailable && ideMode === "ide";
+  const { width: ideChatWidth, handlers: ideChatResizeHandlers } = useResizableWidth({
+    storageKey: "t3code:ide-chat-width",
+    defaultWidth: 420,
+    minWidth: 320,
+    maxWidth: 680,
+    edge: "left",
+  });
+  const toggleIdeModeStable = useStableCallback(() => {
+    if (!ideAvailable) return;
+    useIdeWorkspaceStore.getState().toggleMode();
+  });
   const activeRightPanelKind = useRightPanelStore((state) =>
     selectActiveRightPanel(state.byThreadKey, activeThreadRef),
   );
@@ -1311,7 +1342,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet =
+    (prefersPlanSidebarSheet || ideActive) && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -1363,15 +1395,7 @@ export default function ChatView(props: ChatViewProps) {
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
   const latestRunSettled = isLatestRunSettled(activeLatestRun, activeRuntime);
-  const activeThreadEnvironmentId = activeThread?.environmentId;
-  const activeThreadProjectId = activeThread?.projectId;
-  const activeProjectRef =
-    activeThreadEnvironmentId !== undefined && activeThreadProjectId !== undefined
-      ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
-      : null;
-  const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
-  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
     missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
@@ -3281,6 +3305,10 @@ export default function ChatView(props: ChatViewProps) {
         routeKind !== "draft" &&
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
+      "ide.toggle": ({ event }) => {
+        if (!ideAvailable) return false;
+        if (!event.repeat) toggleIdeModeStable();
+      },
       "thread.stop": ({ event }) => {
         if (!canInterruptRunningThread) return false;
         if (!event.repeat) void onInterruptStable();
@@ -3364,6 +3392,9 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
+  const ideAskInSideChatStable = useStableCallback((draft: string) => {
+    sideChat.openDraft(draft);
+  });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -3887,7 +3918,13 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
+  const ideToggleShortcutLabel = shortcutLabelForCommand(keybindings, "ide.toggle");
   const panelToggleControlProps = {
+    showIdeControl: !embedded && !prefersPlanSidebarSheet,
+    ideAvailable,
+    ideActive,
+    ideShortcutLabel: ideToggleShortcutLabel,
+    onToggleIde: toggleIdeModeStable,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -3952,18 +3989,31 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          rightPanelMaximized
+            ? "w-0 flex-none"
+            : ideActive
+              ? "relative order-2 shrink-0 border-l border-border/60"
+              : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
+            ...(ideActive && !rightPanelMaximized
+              ? {
+                  [RESIZABLE_WIDTH_PROPERTY]: `${ideChatWidth}px`,
+                  width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
+                }
+              : {}),
           } as CSSProperties
         }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
+        {ideActive && !rightPanelMaximized ? (
+          <RightPanelResizeHandle handlers={ideChatResizeHandlers} label={gt`Resize chat dock`} />
+        ) : null}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
@@ -3978,7 +4028,7 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              !ideActive && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -4656,6 +4706,42 @@ export default function ChatView(props: ChatViewProps) {
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
+
+      {ideActive && ideCwd !== null ? (
+        <div
+          className={cn(
+            "order-1 flex min-h-0 min-w-0",
+            rightPanelMaximized ? "w-0 flex-none overflow-hidden" : "flex-1",
+          )}
+          inert={rightPanelMaximized}
+        >
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center bg-background">
+                <Spinner />
+              </div>
+            }
+          >
+            <LazyIdeWorkspace
+              environmentId={environmentId}
+              cwd={ideCwd}
+              projectName={activeProject?.title ?? ideCwd}
+              threadKey={activeThreadKey}
+              workspaceRevision={workspaceRevision.revision}
+              composerDraftTarget={composerDraftTarget}
+              onAskInSideChat={sideChat.available ? ideAskInSideChatStable : null}
+              sideChatUnavailableReason={sideChatDisabledReason}
+              onFocusComposer={scheduleComposerFocusStable}
+              onOpenAgentChanges={diffAvailable ? openChangesFromThreadPanelStable : null}
+              shortcuts={{
+                filePicker: shortcutLabelForCommand(keybindings, "filePicker.toggle"),
+                projectSearch: shortcutLabelForCommand(keybindings, "projectSearch.toggle"),
+                toggle: ideToggleShortcutLabel,
+              }}
+            />
+          </Suspense>
+        </div>
+      ) : null}
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel

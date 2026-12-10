@@ -7904,7 +7904,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : ["--fixed-strings", "--regexp-ignore-case"]),
         ...(input.query === undefined ? [] : [`--grep=${input.query}`]),
         ...(input.author === undefined ? [] : [`--author=${input.author}`]),
-        ...(input.path === undefined ? [] : ["--follow", "--name-only"]),
+        // --relative names the followed file as the workspace does when it is below the repo root.
+        ...(input.path === undefined ? [] : ["--follow", "--name-only", "--relative"]),
         "--end-of-options",
         input.ref ?? "HEAD",
         "--",

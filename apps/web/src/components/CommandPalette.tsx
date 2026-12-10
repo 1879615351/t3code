@@ -69,6 +69,7 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  Code2Icon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -107,6 +108,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -1797,6 +1799,18 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  actionItems.push({
+    kind: "action",
+    value: "action:toggle-ide-mode",
+    searchTerms: ["ide", "code editor", "editor", "workspace", "code mode", "split"],
+    title: gt`Toggle IDE mode`,
+    icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "ide.toggle",
+    run: async () => {
+      useIdeWorkspaceStore.getState().toggleMode();
+    },
+  });
 
   actionItems.push({
     kind: "action",

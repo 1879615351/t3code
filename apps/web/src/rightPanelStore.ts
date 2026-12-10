@@ -10,6 +10,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
+import { openThreadFileInIde } from "./ideWorkspaceStore";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -1268,7 +1269,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept") => {
+        if (
+          requestedPath !== "." &&
+          openThreadFileInIde(
+            scopedThreadKey(rightPanelHostRef(ref)),
+            normalizeWorkspaceFilePath(requestedPath),
+            line,
+            tabMode === "preview",
+          )
+        ) {
+          return;
+        }
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1308,7 +1320,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     ),
             };
           }),
-        ),
+        );
+      },
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));

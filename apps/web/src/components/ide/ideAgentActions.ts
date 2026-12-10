@@ -1,0 +1,77 @@
+import type { ReviewHistoryCommit } from "@t3tools/contracts";
+
+import { nextFileCommentId } from "~/components/files/fileCommentAnnotations";
+import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  buildFileReviewComment,
+  formatReviewCommentFence,
+  inferReviewCommentFenceLanguage,
+} from "~/reviewCommentContext";
+
+import type { IdeEditorSelection } from "./editor/selectionActions";
+
+export interface IdeSelectionSource {
+  /** The path the agent should read: workspace-relative, or absolute for a host file. */
+  readonly path: string;
+  /** Set for a past revision, which the agent cannot read from the working tree. */
+  readonly ref?: string;
+}
+
+const shortSha = (ref: string) => (/^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 8) : ref);
+
+// The agent reads these as plain text in the composer, so they stay in English like other context.
+function locationLabel(source: IdeSelectionSource, selection: IdeEditorSelection): string {
+  const lines =
+    selection.startLine === selection.endLine
+      ? `L${selection.startLine}`
+      : `L${selection.startLine}-L${selection.endLine}`;
+  const at = source.ref === undefined ? "" : ` at ${shortSha(source.ref)}`;
+  return `\`${source.path}\` ${lines}${at}`;
+}
+
+/** A side chat draft quoting the selection; the user adds their question below it. */
+export function ideSelectionDraft(source: IdeSelectionSource, selection: IdeEditorSelection) {
+  return `${locationLabel(source, selection)}:\n${formatReviewCommentFence(
+    inferReviewCommentFenceLanguage(source.path),
+    selection.text,
+  )}\n\n`;
+}
+
+/** Puts the selection in the thread's composer as a code comment, with `instruction` as its text. */
+export function addIdeSelectionToComposer(input: {
+  readonly target: ComposerThreadTarget;
+  readonly source: IdeSelectionSource;
+  readonly selection: IdeEditorSelection;
+  readonly fileContents: string;
+  readonly instruction: string;
+}): void {
+  const { source, selection } = input;
+  useComposerDraftStore.getState().addReviewComment(
+    input.target,
+    buildFileReviewComment({
+      id: nextFileCommentId(),
+      filePath: source.ref === undefined ? source.path : `${source.path}@${shortSha(source.ref)}`,
+      startLine: selection.startLine,
+      endLine: selection.endLine,
+      text: input.instruction,
+      contents: input.fileContents,
+    }),
+  );
+}
+
+/** A side chat draft that asks the agent to explain a commit it can inspect with git. */
+export function ideExplainCommitDraft(
+  commit: ReviewHistoryCommit,
+  files: ReadonlyArray<string>,
+): string {
+  const shown = files.slice(0, 40);
+  const fileList =
+    shown.length === 0
+      ? ""
+      : `\nChanged files:\n${shown.map((file) => `- ${file}`).join("\n")}${
+          files.length > shown.length ? `\n- … and ${files.length - shown.length} more` : ""
+        }\n`;
+  const body = commit.body?.trim() ? `\n\n${commit.body.trim()}` : "";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt sent to the agent stays in English
+  return `Explain commit ${commit.sha.slice(0, 12)} ("${commit.subject}") by ${commit.authorName}: what it changes, why, and anything risky. Run \`git show ${commit.sha.slice(0, 12)}\` for the diff.${body}\n${fileList}\n`;
+}

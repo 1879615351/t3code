@@ -37,6 +37,8 @@ export interface IdeWorkspaceTabs {
   readonly activeTabId: string | null;
   /** The tab a single click opened, which the next single click replaces until it is kept. */
   readonly previewTabId: string | null;
+  /** Optional secondary tab shown side-by-side in split editor mode. */
+  readonly splitTabId?: string | null;
 }
 
 export interface IdeRevealRequest {
@@ -73,7 +75,9 @@ interface IdeWorkspaceStore {
   readonly activateTab: (workspaceKey: string, tabId: string) => void;
   readonly closeTab: (workspaceKey: string, tabId: string) => void;
   readonly closeOtherTabs: (workspaceKey: string, tabId: string) => void;
+  readonly closeTabsToRight: (workspaceKey: string, tabId: string) => void;
   readonly closeAllTabs: (workspaceKey: string) => void;
+  readonly setSplitTab: (workspaceKey: string, tabId: string | null) => void;
 }
 
 const EMPTY_WORKSPACE_TABS: IdeWorkspaceTabs = { tabs: [], activeTabId: null, previewTabId: null };
@@ -159,6 +163,10 @@ function withoutTabs(current: IdeWorkspaceTabs, closing: (id: string) => boolean
     activeTabId,
     previewTabId:
       current.previewTabId !== null && closing(current.previewTabId) ? null : current.previewTabId,
+    splitTabId:
+      current.splitTabId != null && closing(current.splitTabId)
+        ? null
+        : (current.splitTabId ?? null),
   };
 }
 
@@ -258,9 +266,25 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
             activeTabId: current.tabs.some((tab) => tab.id === tabId) ? tabId : null,
           })),
         })),
+      closeTabsToRight: (workspaceKey, tabId) =>
+        set((state) => ({
+          byWorkspace: updateWorkspace(state.byWorkspace, workspaceKey, (current) => {
+            const index = current.tabs.findIndex((tab) => tab.id === tabId);
+            if (index < 0 || index >= current.tabs.length - 1) return current;
+            const toClose = new Set<string>(current.tabs.slice(index + 1).map((tab) => tab.id));
+            return withoutTabs(current, (id) => toClose.has(id));
+          }),
+        })),
       closeAllTabs: (workspaceKey) =>
         set((state) => ({
           byWorkspace: updateWorkspace(state.byWorkspace, workspaceKey, () => EMPTY_WORKSPACE_TABS),
+        })),
+      setSplitTab: (workspaceKey, tabId) =>
+        set((state) => ({
+          byWorkspace: updateWorkspace(state.byWorkspace, workspaceKey, (current) => ({
+            ...current,
+            splitTabId: tabId !== null && current.tabs.some((t) => t.id === tabId) ? tabId : null,
+          })),
         })),
     }),
     {

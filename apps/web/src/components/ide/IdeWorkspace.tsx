@@ -15,6 +15,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChevronRightIcon,
+  Columns2Icon,
   FilesIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -438,6 +439,8 @@ function IdeBreadcrumbBar(props: {
   readonly onGoForward: () => void;
   readonly onQuickOpen: () => void;
   readonly onForkConversation?: (() => Promise<void>) | null;
+  readonly isSplitOpen?: boolean;
+  readonly onToggleSplit?: () => void;
 }) {
   const gt = useGT();
   const [forking, setForking] = useState(false);
@@ -517,6 +520,20 @@ function IdeBreadcrumbBar(props: {
           </span>
         </button>
       ) : null}
+      {props.activeTab && props.onToggleSplit ? (
+        <button
+          type="button"
+          aria-label={props.isSplitOpen ? gt`Close split editor` : gt`Split editor right`}
+          aria-pressed={props.isSplitOpen}
+          className={cn(
+            "flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground",
+            props.isSplitOpen ? "bg-accent text-foreground" : "text-muted-foreground",
+          )}
+          onClick={props.onToggleSplit}
+        >
+          <Columns2Icon className="size-3" />
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label={gt`Quick open file`}
@@ -542,6 +559,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   );
   const railView = useIdeWorkspaceStore((state) => state.railView);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null;
+  const splitTab =
+    workspace.splitTabId != null
+      ? (workspace.tabs.find((tab) => tab.id === workspace.splitTabId) ?? null)
+      : null;
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    readonly tab: IdeTabSpec;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
   const lsp = useIdeWorkspaceLsp(environmentId, cwd);
   const [dismissedInstallServers, setDismissedInstallServers] = useState<ReadonlySet<LspServerKey>>(
     () => new Set(),
@@ -676,6 +702,21 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   useEffect(() => {
     if (activeTab === null) setIdeCursor(null);
   }, [activeTab]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses the floating tab context menu on outside click or Escape
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const dismiss = () => setTabContextMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTabContextMenu(null);
+    };
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [tabContextMenu]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers IDE keyboard shortcuts (Cmd/Ctrl+P Quick Open, Ctrl+G Go to Line, Alt+Left/Right navigation) on window while mounted
   useEffect(() => {
@@ -891,6 +932,10 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
                           : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                         workspace.previewTabId === tab.id && "italic",
                       )}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setTabContextMenu({ tab, x: event.clientX, y: event.clientY });
+                      }}
                       onClick={() =>
                         useIdeWorkspaceStore.getState().activateTab(workspaceKey, tab.id)
                       }
@@ -953,14 +998,137 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
           onGoForward={() => navigateHistory(1)}
           onQuickOpen={() => setQuickOpenState({ open: true, initialQuery: "" })}
           onForkConversation={props.onForkConversation ?? null}
+          isSplitOpen={splitTab !== null}
+          onToggleSplit={() => {
+            const store = useIdeWorkspaceStore.getState();
+            if (splitTab !== null) {
+              store.setSplitTab(workspaceKey, null);
+            } else if (activeTab) {
+              store.setSplitTab(workspaceKey, activeTab.id);
+            }
+          }}
         />
-        <div className="min-h-0 flex-1">
-          {activeTab ? (
-            <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
-          ) : (
-            <EmptyEditor shortcuts={props.shortcuts} />
-          )}
+        <div className="flex min-h-0 flex-1">
+          <div className="min-h-0 min-w-0 flex-1">
+            {activeTab ? (
+              <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
+            ) : (
+              <EmptyEditor shortcuts={props.shortcuts} />
+            )}
+          </div>
+          {splitTab ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border/60">
+              <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-2.5 text-3xs text-muted-foreground">
+                <span className="min-w-0 truncate font-mono text-foreground">
+                  {tabTitle(splitTab)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={gt`Close split editor`}
+                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground"
+                  onClick={() => useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, null)}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">
+                <IdeTabContent key={`split:${splitTab.id}`} context={tabContext} tab={splitTab} />
+              </div>
+            </div>
+          ) : null}
         </div>
+        {tabContextMenu ? (
+          <div
+            role="menu"
+            style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
+            className="fixed z-50 min-w-44 rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-md"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, tabContextMenu.tab.id);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Split right</T>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                const rel = tabPath(tabContextMenu.tab);
+                void navigator.clipboard?.writeText(rel);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Copy relative path</T>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                const rel = tabPath(tabContextMenu.tab);
+                const full = isHostPath(rel) ? rel : `${cwd.replace(/\/+$/u, "")}/${rel}`;
+                void navigator.clipboard?.writeText(full);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Copy full path</T>
+            </button>
+            <div className="my-1 h-px bg-border/60" />
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                useIdeWorkspaceStore.getState().closeTab(workspaceKey, tabContextMenu.tab.id);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Close</T>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                useIdeWorkspaceStore.getState().closeOtherTabs(workspaceKey, tabContextMenu.tab.id);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Close others</T>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                useIdeWorkspaceStore
+                  .getState()
+                  .closeTabsToRight(workspaceKey, tabContextMenu.tab.id);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Close to the right</T>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                useIdeWorkspaceStore.getState().closeAllTabs(workspaceKey);
+                setTabContextMenu(null);
+              }}
+            >
+              <T>Close all</T>
+            </button>
+          </div>
+        ) : null}
         {referencesState ? (
           <IdeReferencesDrawer
             title={referencesState.title}

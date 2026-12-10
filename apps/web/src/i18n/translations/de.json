@@ -13148,10 +13148,25 @@
   ],
   "db3787bf04336c52": "Searching files…",
   "115c69de3202f664": "Öffnen",
+  "8953affdc7463b5f": [
+    "Replaced in ",
+    ["count"],
+    " ",
+    [
+      "count",
+      "plural",
+      {
+        "one": "file",
+        "other": "files"
+      }
+    ]
+  ],
   "56e766a9b5d80a9e": "Search file contents",
   "add8167a1410648f": "Groß-/Kleinschreibung beachten",
   "461ee89588d5a7df": "Nur ganzes Wort",
   "d4e4b2126eba7df0": "Regulären Ausdruck verwenden",
+  "7dcd1cf56f4dd6d1": "Replace with…",
+  "3553741d1e6ae8a1": "Replace with",
   "b22081731a91c44d": [
     ["results"],
     "+ Ergebnisse",
@@ -13190,6 +13205,8 @@
       }
     ]
   ],
+  "b7088cd1c566d9c9": "Replace",
+  "a65ad03dda72be9a": "All",
   "87cdf1594c1d940e": "Wird gesucht…",
   "131f2af2717d2232": "Ungültiger regulärer Ausdruck",
   "4fc1bbbd387f353d": "No results found.",
@@ -13235,6 +13252,8 @@
   "eecfa496d4ea5786": ["Ln ", ["line"], ", Col ", ["column"]],
   "9c9b21ab4341485c": "Navigate back",
   "173d5bb710ec8225": "Navigate forward",
+  "e35076b302fac3b0": "Close split editor",
+  "e54006bfb20ff207": "Split editor right",
   "4aadc345aa57985d": "Quick open file",
   "fcced688a36cb74a": "IDE views",
   "7d9dcb1a9ba3c611": "Explorer",
@@ -13266,6 +13285,12 @@
   "9a4d512061499c95": "Source control",
   "26397f57054a529f": "Outline",
   "6b30ccaf3ee97998": "Problems",
+  "42a77e85edca5622": "Split right",
+  "53d867ec7956c4ba": "Copy relative path",
+  "e0bf7ddf3dafc54b": "Copy full path",
+  "36e87225930c5b88": "Close others",
+  "47ba5f4da2d713f3": "Close to the right",
+  "d87129d4d373add0": "Close all",
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",

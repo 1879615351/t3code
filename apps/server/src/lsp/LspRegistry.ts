@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - os.cpus/homedir and url fileURLToPath/pathToFileURL have no Effect Platform equivalents
 import * as NodeOS from "node:os";
+import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
 import type {
@@ -315,7 +316,9 @@ export function buildBasedpyrightLaunchSpec(input: {
   if (/\.(?:c|m)?js$/iu.test(input.binaryPath)) {
     return {
       command: process.execPath,
-      args: [input.binaryPath, "--stdio"],
+      args: NodeSea.isSea()
+        ? ["__exec-js", input.binaryPath, "--stdio"]
+        : [input.binaryPath, "--stdio"],
       env: { ...input.env },
     };
   }

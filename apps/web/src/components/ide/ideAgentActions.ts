@@ -21,12 +21,12 @@ const shortSha = (ref: string) => (/^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 
 
 // The agent reads these as plain text in the composer, so they stay in English like other context.
 function locationLabel(source: IdeSelectionSource, selection: IdeEditorSelection): string {
-  const lines =
+  const rangeText =
     selection.startLine === selection.endLine
-      ? `L${selection.startLine}`
-      : `L${selection.startLine}-L${selection.endLine}`;
+      ? `${selection.startLine}`
+      : `${selection.startLine}-${selection.endLine}`;
   const at = source.ref === undefined ? "" : ` at ${shortSha(source.ref)}`;
-  return `\`${source.path}\` ${lines}${at}`;
+  return `[${source.path}:${rangeText}](${source.path}:${selection.startLine})${at}`;
 }
 
 /** A side chat draft quoting the selection; the user adds their question below it. */

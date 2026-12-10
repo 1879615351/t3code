@@ -1321,6 +1321,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const ideMode = useIdeWorkspaceStore((state) => state.mode);
+  const ideRemoteBridge = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
   const ideCwd = workspacePath ?? null;
   const ideAvailable = !embedded && ideCwd !== null && !prefersPlanSidebarSheet;
   const ideActive = ideAvailable && ideMode === "ide";
@@ -4723,9 +4724,10 @@ export default function ChatView(props: ChatViewProps) {
             }
           >
             <LazyIdeWorkspace
-              environmentId={environmentId}
-              cwd={ideCwd}
-              projectName={activeProject?.title ?? ideCwd}
+              environmentId={ideRemoteBridge?.environmentId ?? environmentId}
+              cwd={ideRemoteBridge?.cwd ?? ideCwd}
+              projectName={ideRemoteBridge?.projectName ?? activeProject?.title ?? ideCwd}
+              chatEnvironmentId={environmentId}
               threadKey={activeThreadKey}
               workspaceRevision={workspaceRevision.revision}
               composerDraftTarget={composerDraftTarget}

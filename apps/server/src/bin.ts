@@ -79,6 +79,12 @@ if (
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
+  } else if (process.argv[2] === "__exec-js" && process.argv[3]) {
+    // Runs bundled CJS tools (e.g. basedpyright) using the SEA binary's embedded Node runtime.
+    const scriptPath = process.argv[3];
+    process.argv = [process.execPath, scriptPath, ...process.argv.slice(4)];
+    const require = NodeModule.createRequire(scriptPath);
+    require(scriptPath);
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

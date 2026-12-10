@@ -212,6 +212,11 @@ import {
   LspSyncDocumentInput,
 } from "./lsp.ts";
 import {
+  RemoteWorkspaceError,
+  RemoteWorkspaceRegisterTargetInput,
+  RemoteWorkspaceRegisterTargetResult,
+} from "./remoteWorkspace.ts";
+import {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
   ReviewCommitHistoryInput,
@@ -634,6 +639,8 @@ export const WS_METHODS = {
   lspDocumentSymbols: "lsp.documentSymbols",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
+
+  remoteWorkspaceRegisterTarget: "remoteWorkspace.registerTarget",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2293,6 +2300,12 @@ const WsTerminalResizeRpc = Rpc.make(WS_METHODS.terminalResize, {
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
 });
 
+const WsRemoteWorkspaceRegisterTargetRpc = Rpc.make(WS_METHODS.remoteWorkspaceRegisterTarget, {
+  payload: RemoteWorkspaceRegisterTargetInput,
+  success: RemoteWorkspaceRegisterTargetResult,
+  error: Schema.Union([RemoteWorkspaceError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalClearRpc = Rpc.make(WS_METHODS.terminalClear, {
   payload: TerminalClearInput,
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
@@ -3050,6 +3063,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetFileAtRefRpc,
   WsReviewGetFileBlameRpc,
   WsLspStatusRpc,
+  WsRemoteWorkspaceRegisterTargetRpc,
   WsLspEnsureServerRpc,
   WsLspInstallServerRpc,
   WsLspRestartServerRpc,

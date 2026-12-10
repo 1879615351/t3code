@@ -267,6 +267,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.lspDocumentSymbols]: "lsp",
   [WS_METHODS.lspDiagnostics]: "lsp",
   [WS_METHODS.lspSubscribeEvents]: "lsp",
+  [WS_METHODS.remoteWorkspaceRegisterTarget]: "remoteWorkspace",
   [WS_METHODS.terminalOpen]: "terminal",
   [WS_METHODS.terminalAttach]: "terminal",
   [WS_METHODS.terminalObserve]: "terminal",

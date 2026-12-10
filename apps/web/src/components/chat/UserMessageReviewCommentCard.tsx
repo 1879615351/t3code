@@ -1,5 +1,6 @@
 import { use } from "react";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { FileDiff } from "@pierre/diffs/react";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { useRenderedAppearance } from "../../hooks/useTheme";
@@ -21,27 +22,59 @@ import {
   type ReviewCommentContext,
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { useRightPanelStore } from "../../rightPanelStore";
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+
+function parseReviewCommentStartLine(comment: ReviewCommentContext): number | undefined {
+  const match = /\d+/u.exec(comment.rangeLabel);
+  if (match) {
+    const parsed = Number.parseInt(match[0], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return comment.startIndex > 0 ? comment.startIndex : undefined;
+}
+
+function stripRevisionSuffix(filePath: string): string {
+  return filePath.replace(/@[0-9a-f]{7,64}$/u, "");
+}
 
 export default function UserMessageReviewCommentCard({
   comment,
 }: {
   comment: ReviewCommentContext;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const renderedAppearance = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(renderedAppearance);
   const ctx = use(TimelineRowCtx);
   const patch = buildReviewCommentRenderablePatch(comment);
   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
+  const displayPath = formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot);
+  const targetPath = stripRevisionSuffix(comment.filePath);
+  const startLine = parseReviewCommentStartLine(comment);
+  const canJumpToFile = ctx.threadRef !== null && targetPath.length > 0;
 
   return (
     <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
-          {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
-        </div>
+        {canJumpToFile ? (
+          <button
+            type="button"
+            className="inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-xs font-medium text-foreground hover:text-primary hover:underline"
+            aria-label={gt`Jump to ${{ path: displayPath }}`}
+            onClick={() => {
+              if (!ctx.threadRef) return;
+              useRightPanelStore.getState().openFile(ctx.threadRef, targetPath, startLine);
+            }}
+          >
+            <span className="truncate">{displayPath}</span>
+            <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
+          </button>
+        ) : (
+          <div className="text-xs font-medium text-foreground">{displayPath}</div>
+        )}
         <div className="text-2xs text-muted-foreground">
           {reviewCommentSectionText(comment.sectionTitle, m)} ·{" "}
           {reviewCommentRangeText(comment.rangeLabel, m)}

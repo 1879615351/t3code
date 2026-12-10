@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   LspDiagnosticsEntry,
@@ -49,8 +51,13 @@ import {
   useIdeWorkspaceStore,
 } from "~/ideWorkspaceStore";
 import { isElectron } from "~/env";
+import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentPresentation } from "~/state/presentation";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
+import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
@@ -70,6 +77,8 @@ export interface IdeWorkspaceProps {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly projectName: string;
+  /** The environment running the active chat thread (may be local primary while IDE is remote SSH). */
+  readonly chatEnvironmentId?: EnvironmentId;
   /** The thread whose file links open here while this workspace shows. */
   readonly threadKey: string | null;
   readonly workspaceRevision: string | null;
@@ -186,10 +195,15 @@ function ActivityButton(props: {
 
 function IdeEnvironmentStatusPill(props: {
   readonly environmentId: EnvironmentId;
+  readonly chatEnvironmentId: EnvironmentId;
   readonly cwd: string;
+  readonly projectName: string;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const remoteBridgeOverride = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
+  const preparedConnection = usePreparedConnection(props.environmentId);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const ssh =
     presentation?.entry.profile._tag === "Some" &&
@@ -205,84 +219,199 @@ function IdeEnvironmentStatusPill(props: {
     : isRemote
       ? (presentation?.entry.target.label ?? gt`Remote`)
       : gt`Local`;
+  const isLocalAgentBridged =
+    isRemote &&
+    remoteBridgeOverride !== null &&
+    primaryEnvironmentId !== null &&
+    props.chatEnvironmentId === primaryEnvironmentId;
+
+  const prepared = preparedConnection._tag === "Some" ? preparedConnection.value : null;
+  const bearerToken =
+    prepared?.httpAuthorization?._tag === "Bearer" ? prepared.httpAuthorization.token : null;
+  const remoteHttpBaseUrl = prepared?.httpBaseUrl ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the active remote SSH workspace with the local primary t3 server so local agents can call remote_* MCP tools
+  useEffect(() => {
+    if (!isRemote || !primaryEnvironmentId || !remoteHttpBaseUrl || !bearerToken) return;
+    void runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerTarget, {
+      environmentId: primaryEnvironmentId,
+      input: {
+        targetId: ideWorkspaceKey(props.environmentId, props.cwd),
+        label,
+        httpBaseUrl: remoteHttpBaseUrl,
+        bearerToken,
+        cwd: props.cwd,
+      },
+    });
+  }, [
+    isRemote,
+    primaryEnvironmentId,
+    remoteHttpBaseUrl,
+    bearerToken,
+    props.environmentId,
+    props.cwd,
+    label,
+  ]);
+
+  const enableLocalAgent = () => {
+    if (!primaryEnvironmentId) return;
+    if (remoteHttpBaseUrl && bearerToken) {
+      void runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerTarget, {
+        environmentId: primaryEnvironmentId,
+        input: {
+          targetId: ideWorkspaceKey(props.environmentId, props.cwd),
+          label,
+          httpBaseUrl: remoteHttpBaseUrl,
+          bearerToken,
+          cwd: props.cwd,
+        },
+      });
+    }
+    useIdeWorkspaceStore.getState().setRemoteBridgeOverride({
+      environmentId: props.environmentId,
+      cwd: props.cwd,
+      projectName: props.projectName,
+      label,
+    });
+    toastManager.add({
+      type: "success",
+      title: gt`Local Agent linked to ${{ label }}`,
+      description: gt`Select or start any local thread to chat with your local agent while this remote SSH IDE stays open.`,
+    });
+    void navigate({ to: "/" });
+  };
 
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
+    <div className="flex shrink-0 items-center gap-1">
+      <Popover>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              className={cn(
+                "flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-medium hover:bg-accent",
+                ssh
+                  ? "bg-primary/12 text-primary hover:bg-primary/20"
+                  : isRemote
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+              )}
+            />
+          }
+        >
+          {isRemote ? <ServerIcon className="size-3" /> : <LaptopIcon className="size-3" />}
+          <span className="max-w-36 truncate">{label}</span>
+          {isRemote ? (
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                phase === "connected"
+                  ? "bg-success"
+                  : phase === "connecting" || phase === "reconnecting"
+                    ? "bg-warning"
+                    : "bg-destructive",
+              )}
+            />
+          ) : null}
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" className="w-72">
+          <div className="space-y-2.5 p-2.5 text-xs">
+            <div className="space-y-0.5">
+              <div className="font-medium text-foreground">{label}</div>
+              <div className="font-mono text-3xs break-all text-muted-foreground">{props.cwd}</div>
+            </div>
+            {ssh ? (
+              <div className="space-y-1 rounded border border-border/60 bg-muted/30 p-2 font-mono text-3xs text-muted-foreground">
+                <div>
+                  {ssh.username ? `${ssh.username}@` : ""}
+                  {ssh.hostname}
+                  {ssh.port ? `:${ssh.port}` : ""}
+                </div>
+                {ssh.proxyJump ? (
+                  <div>
+                    <T>
+                      Jump: <Var>{ssh.proxyJump}</Var>
+                    </T>
+                  </div>
+                ) : null}
+                {ssh.remoteInstallMode === "upload" ? (
+                  <div>
+                    <T>Install channel: Upload local archive</T>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {isRemote && primaryEnvironmentId !== null ? (
+              isLocalAgentBridged ? (
+                <Button
+                  size="micro"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => useIdeWorkspaceStore.getState().setRemoteBridgeOverride(null)}
+                >
+                  <XIcon className="size-3" />
+                  <T>Detach remote IDE from local agent</T>
+                </Button>
+              ) : (
+                <Button
+                  size="micro"
+                  variant="default"
+                  className="w-full"
+                  onClick={enableLocalAgent}
+                >
+                  <LaptopIcon className="size-3" />
+                  <T>Use Local Agent on this SSH workspace</T>
+                </Button>
+              )
+            ) : null}
+            <Button
+              size="micro"
+              variant="outline"
+              className="w-full"
+              onClick={() => void navigate({ to: "/settings" })}
+            >
+              <ServerIcon className="size-3" />
+              <T>Manage SSH &amp; environments</T>
+            </Button>
+          </div>
+        </PopoverPopup>
+      </Popover>
+      {isRemote && primaryEnvironmentId !== null ? (
+        isLocalAgentBridged ? (
           <button
             type="button"
-            className={cn(
-              "flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-medium hover:bg-accent",
-              ssh
-                ? "bg-primary/12 text-primary hover:bg-primary/20"
-                : isRemote
-                  ? "bg-muted text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-            )}
-          />
-        }
-      >
-        {isRemote ? <ServerIcon className="size-3" /> : <LaptopIcon className="size-3" />}
-        <span className="max-w-36 truncate">{label}</span>
-        {isRemote ? (
-          <span
-            className={cn(
-              "size-1.5 rounded-full",
-              phase === "connected"
-                ? "bg-success"
-                : phase === "connecting" || phase === "reconnecting"
-                  ? "bg-warning"
-                  : "bg-destructive",
-            )}
-          />
-        ) : null}
-      </PopoverTrigger>
-      <PopoverPopup side="top" align="start" className="w-72">
-        <div className="space-y-2.5 p-2.5 text-xs">
-          <div className="space-y-0.5">
-            <div className="font-medium text-foreground">{label}</div>
-            <div className="font-mono text-3xs break-all text-muted-foreground">{props.cwd}</div>
-          </div>
-          {ssh ? (
-            <div className="space-y-1 rounded border border-border/60 bg-muted/30 p-2 font-mono text-3xs text-muted-foreground">
-              <div>
-                {ssh.username ? `${ssh.username}@` : ""}
-                {ssh.hostname}
-                {ssh.port ? `:${ssh.port}` : ""}
-              </div>
-              {ssh.proxyJump ? (
-                <div>
-                  <T>
-                    Jump: <Var>{ssh.proxyJump}</Var>
-                  </T>
-                </div>
-              ) : null}
-              {ssh.remoteInstallMode === "upload" ? (
-                <div>
-                  <T>Install channel: Upload local archive</T>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          <Button
-            size="micro"
-            variant="outline"
-            className="w-full"
-            onClick={() => void navigate({ to: "/settings" })}
+            className="flex shrink-0 cursor-pointer items-center gap-1 rounded bg-success/15 px-1.5 py-0.5 font-medium text-success-foreground hover:bg-success/25"
+            aria-label={gt`Detach remote IDE from local agent`}
+            onClick={() => useIdeWorkspaceStore.getState().setRemoteBridgeOverride(null)}
           >
-            <ServerIcon className="size-3" />
-            <T>Manage SSH &amp; environments</T>
-          </Button>
-        </div>
-      </PopoverPopup>
-    </Popover>
+            <LaptopIcon className="size-3" />
+            <span>
+              <T>Local Agent</T>
+            </span>
+            <XIcon className="size-2.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            onClick={enableLocalAgent}
+          >
+            <LaptopIcon className="size-3" />
+            <span>
+              <T>Use Local Agent</T>
+            </span>
+          </button>
+        )
+      ) : null}
+    </div>
   );
 }
 
 function IdeStatusBar(props: {
   readonly environmentId: EnvironmentId;
+  readonly chatEnvironmentId: EnvironmentId;
   readonly cwd: string;
+  readonly projectName: string;
   readonly activeTab: IdeTabSpec | null;
   readonly lsp: IdeWorkspaceLspState;
 }) {
@@ -295,7 +424,12 @@ function IdeStatusBar(props: {
 
   return (
     <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
-      <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
+      <IdeEnvironmentStatusPill
+        environmentId={props.environmentId}
+        chatEnvironmentId={props.chatEnvironmentId}
+        cwd={props.cwd}
+        projectName={props.projectName}
+      />
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"
@@ -911,7 +1045,14 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             onClose={() => setReferencesState(null)}
           />
         ) : null}
-        <IdeStatusBar environmentId={environmentId} cwd={cwd} activeTab={activeTab} lsp={lsp} />
+        <IdeStatusBar
+          environmentId={environmentId}
+          chatEnvironmentId={props.chatEnvironmentId ?? environmentId}
+          cwd={cwd}
+          projectName={props.projectName}
+          activeTab={activeTab}
+          lsp={lsp}
+        />
       </div>
       <IdeQuickOpenDialog
         open={quickOpenState.open}

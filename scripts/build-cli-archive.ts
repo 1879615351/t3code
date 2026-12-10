@@ -644,6 +644,22 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     version: input.version,
   });
 
+  // Bundle built-in Python (basedpyright) and C++/CUDA (clangd) LSPs so SSH-uploaded servers
+  // have working language intelligence on remote machines without internet downloads.
+  const basedpyrightSrc = path.join(repoRoot, "apps", "server", "node_modules", "basedpyright");
+  if (yield* fs.exists(basedpyrightSrc)) {
+    const resolvedSrc = yield* fs.realPath(basedpyrightSrc);
+    const basedpyrightDst = path.join(contentDir, "bundled-lsp", "basedpyright");
+    yield* fs.makeDirectory(path.dirname(basedpyrightDst), { recursive: true });
+    yield* fs.copy(resolvedSrc, basedpyrightDst);
+  }
+  const bundledClangdSrc = path.join(repoRoot, "apps", "server", "bundled-lsp", "clangd");
+  if (yield* fs.exists(bundledClangdSrc)) {
+    const clangdDst = path.join(contentDir, "bundled-lsp", "clangd");
+    yield* fs.makeDirectory(path.dirname(clangdDst), { recursive: true });
+    yield* fs.copy(bundledClangdSrc, clangdDst);
+  }
+
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "linux") {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });

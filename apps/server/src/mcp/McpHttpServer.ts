@@ -124,6 +124,8 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { CodeToolkit } from "./toolkits/code/tools.ts";
 import * as CodeHandlers from "./toolkits/code/handlers.ts";
+import { RemoteWorkspaceToolkit } from "./toolkits/remoteWorkspace/tools.ts";
+import * as RemoteWorkspaceHandlers from "./toolkits/remoteWorkspace/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1583,6 +1585,11 @@ export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHa
 
 export const layerCodeToolkit = toolkitRegistration(CodeToolkit, CodeHandlers.layer);
 
+export const layerRemoteWorkspaceToolkit = toolkitRegistration(
+  RemoteWorkspaceToolkit,
+  RemoteWorkspaceHandlers.layer,
+);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1690,6 +1697,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerCodeToolkit,
+  layerRemoteWorkspaceToolkit,
 );
 
 const enabledWhenFallbackClient = {

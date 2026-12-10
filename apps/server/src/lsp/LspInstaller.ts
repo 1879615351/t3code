@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
 import { LspError, type LspInstallProgress, type LspServerKey } from "@t3tools/contracts";
@@ -161,7 +162,11 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
     const isJsScript = /\.(?:c|m)?js$/iu.test(binaryPath);
     const result = yield* runCapture(
       isJsScript ? process.execPath : binaryPath,
-      isJsScript ? [binaryPath, "--version"] : ["--version"],
+      isJsScript
+        ? NodeSea.isSea()
+          ? ["__exec-js", binaryPath, "--version"]
+          : [binaryPath, "--version"]
+        : ["--version"],
       VERSION_TIMEOUT,
     ).pipe(Effect.orElseSucceed(() => null));
     if (result === null || result.exitCode !== 0) return null;
@@ -171,13 +176,21 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
     };
   });
 
-  const resolveBuiltinBasedpyright = (): string | null => {
+  const resolveBuiltinBasedpyrightCandidates = (): ReadonlyArray<string> => {
+    const candidates: string[] = [];
+    const execDir = path.dirname(process.execPath);
+    candidates.push(path.join(execDir, "bundled-lsp", "basedpyright", "langserver.index.js"));
+    const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
+    if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
+      candidates.push(path.join(resourcesPath, "lsp", "basedpyright", "langserver.index.js"));
+    }
     try {
       const require = NodeModule.createRequire(import.meta.url);
-      return require.resolve("basedpyright/langserver.index.js");
+      candidates.push(require.resolve("basedpyright/langserver.index.js"));
     } catch {
-      return null;
+      // Fall back to adjacent bundled-lsp paths when running inside a SEA binary.
     }
+    return candidates;
   };
 
   const resolveBundledClangdCandidates = Effect.fn("LspInstaller.resolveBundledClangdCandidates")(
@@ -193,6 +206,8 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
       if (envDir) {
         candidates.push(path.join(envDir, "clangd", "bin", exeName));
       }
+      const execDir = path.dirname(process.execPath);
+      candidates.push(path.join(execDir, "bundled-lsp", "clangd", "bin", exeName));
       const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
       if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
         candidates.push(path.join(resourcesPath, "lsp", "clangd", "bin", exeName));
@@ -269,10 +284,7 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
         path.join(input.cwd, ".venv", "bin", "basedpyright-langserver"),
         path.join(input.cwd, ".venv", "bin", "pyright-langserver"),
       );
-      const builtinBasedpyright = resolveBuiltinBasedpyright();
-      if (builtinBasedpyright !== null) {
-        candidates.push(builtinBasedpyright);
-      }
+      candidates.push(...resolveBuiltinBasedpyrightCandidates());
       candidates.push(managedPyrightUvBin, managedPyrightNpmBin);
       for (const candidate of candidates) {
         const verified = yield* verifyBinary(candidate);

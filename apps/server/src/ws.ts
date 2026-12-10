@@ -277,6 +277,7 @@ import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as LspManager from "./lsp/LspManager.ts";
+import * as RemoteWorkspaceBridge from "./remoteWorkspace/RemoteWorkspaceBridge.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -2126,6 +2127,7 @@ export const layerWsRpc = (
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const lsp = yield* LspManager.LspManager;
+      const remoteWorkspace = yield* RemoteWorkspaceBridge.RemoteWorkspaceBridge;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
@@ -4345,6 +4347,8 @@ export const layerWsRpc = (
         [WS_METHODS.lspDocumentSymbols]: (input) => lsp.documentSymbols(input),
         [WS_METHODS.lspDiagnostics]: (input) => lsp.diagnostics(input),
         [WS_METHODS.lspSubscribeEvents]: (input) => lsp.subscribeEvents(input),
+        [WS_METHODS.remoteWorkspaceRegisterTarget]: (input) =>
+          remoteWorkspace.registerTarget(input),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>

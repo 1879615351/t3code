@@ -46,6 +46,13 @@ export interface IdeRevealRequest {
   readonly requestId: number;
 }
 
+export interface IdeRemoteBridgeOverride {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly projectName: string;
+  readonly label: string;
+}
+
 interface IdeWorkspaceStore {
   readonly mode: IdeMode;
   /** Null when the side panel is collapsed. */
@@ -56,6 +63,8 @@ interface IdeWorkspaceStore {
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
   /** Not persisted: a reload should not jump the editor again. */
   readonly reveal: IdeRevealRequest | null;
+  /** Not persisted: keeps the IDE bound to a remote SSH workspace while chatting with a local agent. */
+  readonly remoteBridgeOverride: IdeRemoteBridgeOverride | null;
   readonly toggleMode: () => void;
   readonly setMode: (mode: IdeMode) => void;
   readonly toggleRailView: (view: IdeRailView) => void;
@@ -63,6 +72,7 @@ interface IdeWorkspaceStore {
   readonly setDiffLayout: (layout: IdeDiffLayout) => void;
   readonly setDiffIgnoreWhitespace: (ignore: boolean) => void;
   readonly toggleInlineBlame: () => void;
+  readonly setRemoteBridgeOverride: (override: IdeRemoteBridgeOverride | null) => void;
   readonly openTab: (
     workspaceKey: string,
     spec: IdeTabSpec,
@@ -174,6 +184,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       showInlineBlame: true,
       byWorkspace: {},
       reveal: null,
+      remoteBridgeOverride: null,
       toggleMode: () => set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide" })),
       setMode: (mode) => set({ mode }),
       toggleRailView: (view) =>
@@ -182,6 +193,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       setDiffLayout: (diffLayout) => set({ diffLayout }),
       setDiffIgnoreWhitespace: (diffIgnoreWhitespace) => set({ diffIgnoreWhitespace }),
       toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
+      setRemoteBridgeOverride: (remoteBridgeOverride) => set({ remoteBridgeOverride }),
       openTab: (workspaceKey, spec, options = {}) =>
         set((state) => {
           const preview = options.preview === true;

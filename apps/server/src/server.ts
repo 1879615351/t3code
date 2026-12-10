@@ -180,6 +180,8 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as LspManager from "./lsp/LspManager.ts";
+import * as RemoteWorkspaceBridge from "./remoteWorkspace/RemoteWorkspaceBridge.ts";
+import * as RemoteWorkspaceHttp from "./remoteWorkspace/http.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as PullRequestReadCache from "./pullRequest/PullRequestReadCache.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -545,6 +547,7 @@ const layerReview = ReviewService.layer.pipe(
 );
 
 const layerLsp = LspManager.layer.pipe(Layer.provideMerge(layerKnownWorkspaces));
+const layerRemoteWorkspace = RemoteWorkspaceBridge.layer.pipe(Layer.provide(FetchHttpClient.layer));
 
 const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(VcsProjectConfig.layer),
@@ -553,6 +556,7 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(layerGitWorkflow),
   Layer.provideMerge(layerReview),
   Layer.provideMerge(layerLsp),
+  Layer.provideMerge(layerRemoteWorkspace),
   Layer.provideMerge(layerSourceControlRepositoryService),
   Layer.provideMerge(
     SourceControlSignIn.layer.pipe(Layer.provide(layerSourceControlProviderRegistry)),
@@ -959,6 +963,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    RemoteWorkspaceHttp.layerRemoteWorkspaceRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

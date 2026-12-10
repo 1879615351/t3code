@@ -13955,7 +13955,15 @@
   "c82c2e3732669c2f": "Załączone pliki mogą łącznie mieć do 10 MB na wiadomość.",
   "b8fa79bd3694a4d5": "Tego pliku nie można załączyć. Obrazy muszą być w formacie PNG, JPEG, GIF lub WebP.",
   "4ac4425e9c5460e8": "Nie udało się wczytać tego elementu.",
+  "41ecf3db4c8c7f99": "Commit failed. Check the repository state and try again.",
+  "1eec8959b2f971d9": "Committed and pushed",
+  "926092d574cb303a": "Changes committed",
+  "7a413bf8a588de87": "Commit message (optional, auto-generated if empty)…",
+  "ee97d9388a5da031": "Commit message",
+  "d060e58d4df2e285": "Commit and push",
   "2c3e0ec0fbb00819": "Copy commit SHA",
+  "2e1d2b9f05e8c182": "Open file at this commit",
+  "caa9c027029eac9d": "Open current file",
   "15a3d5fbd6e77c53": "Search commit messages",
   "0d4b0749be39164a": "Open this version",
   "b20f76d4e6bc7581": "Compare with working tree",
@@ -13965,8 +13973,23 @@
   "5a708c8019a8ea99": "Loading changes…",
   "532425965dc6d52e": "This folder is not a Git repository.",
   "a6b82cca5ecfd8bf": "No uncommitted changes.",
+  "d5d859eb4907c1e6": [
+    "Commit (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "4a077c7eed5ca043": "Some changed files are not listed.",
   "07782e8c9b53e9f0": "Ask agent to explain",
+  "744c88cc7dbc27c1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " files"
+  ],
   "d5e3c93f0ecd5c64": "Loading history…",
   "3a9a8acedbb72229": "No matching commits.",
   "1db34dc32033e289": "No commits yet.",

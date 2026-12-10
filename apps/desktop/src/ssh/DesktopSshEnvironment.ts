@@ -90,12 +90,20 @@ export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   env: NodeJS.ProcessEnv,
 ): SshTunnel.RemoteT3RunnerOptions => {
+  const isElectronRuntimeVersion =
+    typeof process.versions.electron === "string" &&
+    process.versions.electron.length > 0 &&
+    environment.appVersion === process.versions.electron;
+  const archiveVersion =
+    !environment.appVersion || isElectronRuntimeVersion
+      ? serverPackageJson.version
+      : environment.appVersion;
   const uploadArchivePath = env[REMOTE_UPLOAD_ARCHIVE_PATH_ENV]?.trim() || undefined;
   const uploadArchiveDir = env[REMOTE_UPLOAD_ARCHIVE_DIR_ENV]?.trim() || undefined;
   const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   if (uploadArchivePath !== undefined || uploadArchiveDir !== undefined) {
     return {
-      archiveVersion: environment.appVersion,
+      archiveVersion,
       ...(uploadArchivePath === undefined ? {} : { uploadArchivePath }),
       ...(uploadArchiveDir === undefined ? {} : { uploadArchiveDir }),
       ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
@@ -109,7 +117,7 @@ export const resolveDesktopSshCliRunner = (
     };
   }
   return {
-    archiveVersion: environment.appVersion,
+    archiveVersion,
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
   };
 };

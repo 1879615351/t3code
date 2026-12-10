@@ -1,16 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ReviewDiffFileStat, ReviewHistoryCommit } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
+  CheckIcon,
   ChevronRightIcon,
   CopyIcon,
   FileClockIcon,
+  FileCode2Icon,
   GitCompareArrowsIcon,
   HistoryIcon,
+  UploadIcon,
 } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -20,14 +23,16 @@ import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Spinner } from "~/components/ui/spinner";
+import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import { useTheme } from "~/hooks/useTheme";
-import { ideDiffTab, ideRevisionTab, type IdeTabSpec } from "~/ideWorkspaceStore";
-import { cn } from "~/lib/utils";
+import { ideDiffTab, ideFileTab, ideRevisionTab, type IdeTabSpec } from "~/ideWorkspaceStore";
+import { cn, randomUUID } from "~/lib/utils";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
+import { useGitStackedAction } from "~/state/sourceControlActions";
 import { vcsEnvironment } from "~/state/vcs";
 
 import { ideExplainCommitDraft } from "./ideAgentActions";
@@ -52,45 +57,73 @@ function FileRow(props: {
   readonly detail?: string | undefined;
   readonly additions?: number;
   readonly deletions?: number;
+  readonly checked?: boolean;
+  readonly onToggleChecked?: () => void;
+  readonly actions?: ReactNode;
   readonly onOpen: (preview: boolean) => void;
 }) {
   const { resolvedTheme } = useTheme();
   const directory = pathDirectory(props.path);
   return (
-    <SharedTooltipTrigger
-      label={props.path}
-      render={
-        <button
-          type="button"
-          className="flex h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 text-left text-xs hover:bg-accent/60"
-          onClick={(event) => props.onOpen(event.detail < 2)}
+    <div className="group/filerow flex h-6 min-w-0 items-center gap-0.5 rounded-sm pe-1 hover:bg-accent/60">
+      {props.onToggleChecked ? (
+        <input
+          type="checkbox"
+          checked={props.checked ?? true}
+          aria-label={props.path}
+          className="ml-2 size-3 shrink-0 cursor-pointer accent-primary"
+          onChange={props.onToggleChecked}
         />
-      }
-    >
-      <PierreEntryIcon
-        pathValue={props.path}
-        kind="file"
-        theme={resolvedTheme}
-        className="size-3.5 shrink-0"
-      />
-      <span className="shrink-0 text-foreground">{pathBaseName(props.path)}</span>
-      {directory ? (
-        <span className="min-w-0 truncate text-muted-foreground">{directory}</span>
       ) : null}
-      <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-3xs">
-        {props.detail ? <span className="text-muted-foreground">{props.detail}</span> : null}
-        {props.additions ? (
-          <span className="text-success-foreground">+{props.additions}</span>
+      <SharedTooltipTrigger
+        label={props.path}
+        render={
+          <button
+            type="button"
+            className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left text-xs"
+            onClick={(event) => props.onOpen(event.detail < 2)}
+          />
+        }
+      >
+        <PierreEntryIcon
+          pathValue={props.path}
+          kind="file"
+          theme={resolvedTheme}
+          className="size-3.5 shrink-0"
+        />
+        <span className="shrink-0 text-foreground">{pathBaseName(props.path)}</span>
+        {directory ? (
+          <span className="min-w-0 truncate text-muted-foreground">{directory}</span>
         ) : null}
-        {props.deletions ? (
-          <span className="text-destructive-foreground">−{props.deletions}</span>
-        ) : null}
-      </span>
-    </SharedTooltipTrigger>
+        <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-3xs">
+          {props.detail ? <span className="text-muted-foreground">{props.detail}</span> : null}
+          {props.additions ? (
+            <span className="text-success-foreground">+{props.additions}</span>
+          ) : null}
+          {props.deletions ? (
+            <span className="text-destructive-foreground">−{props.deletions}</span>
+          ) : null}
+        </span>
+      </SharedTooltipTrigger>
+      {props.actions ? (
+        <span className="flex shrink-0 items-center opacity-0 group-hover/filerow:opacity-100 focus-within:opacity-100">
+          {props.actions}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
 function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: string | undefined }) {
+  const gt = useGT();
+  const [commitMessage, setCommitMessage] = useState("");
+  const [excludedPaths, setExcludedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const [isCommitting, setIsCommitting] = useState(false);
+  const stackedAction = useGitStackedAction({
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+  });
   const status = useAtomValue(
     vcsEnvironment.status({
       environmentId: props.environmentId,
@@ -114,7 +147,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
   }
   const files = data.workingTree.files.flatMap((file) => {
     const path = repoPathToWorkspacePath(file.path, data.workingTree.rootPath, props.cwd);
-    return path === null ? [] : [{ ...file, path }];
+    return path === null ? [] : [{ ...file, path, repoPath: file.path }];
   });
   if (files.length === 0) {
     return (
@@ -123,14 +156,117 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
       </p>
     );
   }
+
+  const selectedFiles = files.filter((file) => !excludedPaths.has(file.repoPath));
+  const toggleFile = (repoPath: string) => {
+    setExcludedPaths((current) => {
+      const next = new Set(current);
+      if (next.has(repoPath)) next.delete(repoPath);
+      else next.add(repoPath);
+      return next;
+    });
+  };
+
+  const runCommit = async (action: "commit" | "commit_push") => {
+    if (selectedFiles.length === 0 || isCommitting) return;
+    setCommitError(null);
+    setIsCommitting(true);
+    try {
+      const trimmed = commitMessage.trim();
+      const result = await stackedAction.run({
+        actionId: randomUUID(),
+        action,
+        ...(trimmed ? { commitMessage: trimmed } : {}),
+        ...(selectedFiles.length < files.length
+          ? { filePaths: selectedFiles.map((file) => file.repoPath) }
+          : {}),
+      });
+      if (result._tag === "Failure") {
+        setCommitError(gt`Commit failed. Check the repository state and try again.`);
+        return;
+      }
+      setCommitMessage("");
+      setExcludedPaths(new Set());
+      toastManager.add({
+        type: "success",
+        title: action === "commit_push" ? gt`Committed and pushed` : gt`Changes committed`,
+      });
+    } finally {
+      setIsCommitting(false);
+    }
+  };
+
   return (
     <div className="pb-1">
+      <div className="space-y-1.5 px-2 pb-2">
+        <textarea
+          rows={2}
+          value={commitMessage}
+          disabled={isCommitting}
+          placeholder={gt`Commit message (optional, auto-generated if empty)…`}
+          aria-label={gt`Commit message`}
+          className="w-full resize-none rounded-md border border-border/70 bg-background px-2 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
+          onChange={(event) => setCommitMessage(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              void runCommit("commit");
+            }
+          }}
+        />
+        {commitError ? <p className="text-3xs text-destructive-foreground">{commitError}</p> : null}
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="micro"
+            variant="default"
+            className="flex-1"
+            disabled={selectedFiles.length === 0 || isCommitting}
+            onClick={() => void runCommit("commit")}
+          >
+            {isCommitting ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
+            <T>
+              Commit (<Var>{selectedFiles.length}</Var>)
+            </T>
+          </Button>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-micro"
+                variant="outline"
+                disabled={selectedFiles.length === 0 || isCommitting}
+                aria-label={gt`Commit and push`}
+                onClick={() => void runCommit("commit_push")}
+              />
+            }
+            label={gt`Commit and push`}
+          >
+            <UploadIcon className="size-3" />
+          </SharedTooltipTrigger>
+        </div>
+      </div>
       {files.map((file) => (
         <FileRow
           key={file.path}
           path={file.path}
           additions={file.insertions}
           deletions={file.deletions}
+          checked={!excludedPaths.has(file.repoPath)}
+          onToggleChecked={() => toggleFile(file.repoPath)}
+          actions={
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-micro"
+                  variant="ghost"
+                  aria-label={gt`Open file`}
+                  onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                />
+              }
+              label={gt`Open file`}
+            >
+              <FileCode2Icon />
+            </SharedTooltipTrigger>
+          }
           onOpen={(preview) =>
             props.onOpenTab(
               ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
@@ -187,6 +323,8 @@ function CommitDetail(
   const files = preview.data?.sources.find((source) => source.kind === "commit")?.files ?? [];
   const toWorkspace = (path: string) => repoPathToWorkspacePath(path, props.repoRoot, props.cwd);
   const { onAskInSideChat } = props;
+  const totalAdditions = files.reduce((sum, file) => sum + file.additions, 0);
+  const totalDeletions = files.reduce((sum, file) => sum + file.deletions, 0);
   return (
     <div className="mx-2 mb-2 rounded-md border border-border/70 bg-muted/30 px-2 py-2 text-xs">
       <div className="flex items-center gap-1">
@@ -223,6 +361,29 @@ function CommitDetail(
           </Button>
         ) : null}
       </div>
+      <div className="mt-1 space-y-0.5 text-3xs text-muted-foreground">
+        <div className="truncate font-medium text-foreground">{commit.subject}</div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span>
+            {commit.authorName}
+            {commit.authorEmail ? ` <${commit.authorEmail}>` : ""}
+          </span>
+          <RelativeTime timestamp={commit.authoredAt} />
+          {files.length > 0 ? (
+            <span className="tabular-nums">
+              <T>
+                <Var>{files.length}</Var> files
+              </T>
+              {totalAdditions > 0 ? (
+                <span className="ml-1 text-success-foreground">+{totalAdditions}</span>
+              ) : null}
+              {totalDeletions > 0 ? (
+                <span className="ml-1 text-destructive-foreground">−{totalDeletions}</span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+      </div>
       {body ? (
         <p className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap text-muted-foreground">
           {body}
@@ -238,10 +399,11 @@ function CommitDetail(
         ) : (
           files.map((file) => {
             const tab = diffForCommitFile(commit.sha, file, toWorkspace);
-            return tab === null ? null : (
+            const workspacePath = toWorkspace(file.path);
+            return tab === null || workspacePath === null ? null : (
               <FileRow
                 key={`${file.previousPath ?? ""}:${file.path}`}
-                path={toWorkspace(file.path) ?? file.path}
+                path={workspacePath}
                 detail={
                   file.changeType === "new"
                     ? "A"
@@ -253,6 +415,42 @@ function CommitDetail(
                 }
                 additions={file.additions}
                 deletions={file.deletions}
+                actions={
+                  <>
+                    {file.changeType !== "deleted" ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-micro"
+                            variant="ghost"
+                            aria-label={gt`Open file at this commit`}
+                            onClick={() =>
+                              props.onOpenTab(ideRevisionTab(workspacePath, commit.sha), false)
+                            }
+                          />
+                        }
+                        label={gt`Open file at this commit`}
+                      >
+                        <FileClockIcon />
+                      </SharedTooltipTrigger>
+                    ) : null}
+                    {file.changeType !== "deleted" ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-micro"
+                            variant="ghost"
+                            aria-label={gt`Open current file`}
+                            onClick={() => props.onOpenTab(ideFileTab(workspacePath), false)}
+                          />
+                        }
+                        label={gt`Open current file`}
+                      >
+                        <FileCode2Icon />
+                      </SharedTooltipTrigger>
+                    ) : null}
+                  </>
+                }
                 onOpen={(previewTab) => props.onOpenTab(tab, previewTab)}
               />
             );

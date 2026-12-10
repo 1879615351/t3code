@@ -158,5 +158,13 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:server:kill-process",
       tag: WS_METHODS.serverKillProcess,
     }),
+    generateCompileCommands: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:generate-compile-commands",
+      tag: WS_METHODS.lspGenerateCompileCommands,
+    }),
+    runSnippet: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:run-snippet",
+      tag: WS_METHODS.serverRunSnippet,
+    }),
   };
 }

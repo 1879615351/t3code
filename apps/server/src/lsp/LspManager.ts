@@ -24,6 +24,8 @@ import {
   type LspFileTextEdits,
   type LspFormatDocumentInput,
   type LspFormatDocumentResult,
+  type LspGenerateCompileCommandsInput,
+  type LspGenerateCompileCommandsResult,
   type LspHoverResult,
   type LspInlayHint,
   type LspInlayHintsInput,
@@ -50,6 +52,8 @@ import {
   type LspWorkspaceSymbol,
   type LspWorkspaceSymbolsInput,
   type LspWorkspaceSymbolsResult,
+  type ServerRunSnippetInput,
+  type ServerRunSnippetResult,
   type SystemDiskMetrics,
   type SystemStatsInput,
   type SystemStatsResult,
@@ -162,6 +166,12 @@ export class LspManager extends Context.Service<
     readonly getSystemStats: (input: SystemStatsInput) => Effect.Effect<SystemStatsResult>;
     readonly listProcesses: Effect.Effect<HostProcessListResult>;
     readonly killProcess: (input: HostProcessKillInput) => Effect.Effect<HostProcessKillResult>;
+    readonly generateCompileCommands: (
+      input: LspGenerateCompileCommandsInput,
+    ) => Effect.Effect<LspGenerateCompileCommandsResult, LspError>;
+    readonly runSnippet: (
+      input: ServerRunSnippetInput,
+    ) => Effect.Effect<ServerRunSnippetResult, LspError>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1395,6 +1405,99 @@ const make = Effect.gen(function* () {
       }),
   );
 
+  const runShellInCwd = Effect.fn("LspManager.runShellInCwd")(function* (
+    cwd: string,
+    command: string,
+    timeoutSeconds: number,
+  ) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make("sh", ["-lc", command], {
+            cwd,
+            stdout: "pipe",
+            stderr: "pipe",
+          }),
+        );
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            Stream.mkString(Stream.decodeText(handle.stdout)),
+            Stream.mkString(Stream.decodeText(handle.stderr)),
+            handle.exitCode,
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.timeoutOption(Duration.seconds(timeoutSeconds)),
+          Effect.map((opt) =>
+            opt._tag === "Some"
+              ? opt.value
+              : (["", `Timed out after ${timeoutSeconds}s.`, 124] as const),
+          ),
+        );
+        return {
+          exitCode: Number(exitCode),
+          stdout: stdout.slice(0, 65_536),
+          stderr: stderr.slice(0, 65_536),
+        };
+      }),
+    ).pipe(
+      Effect.orElseSucceed(() => ({
+        exitCode: 1,
+        stdout: "",
+        stderr: "Failed to spawn shell command.",
+      })),
+    );
+  });
+
+  const generateCompileCommands: LspManager["Service"]["generateCompileCommands"] = Effect.fn(
+    "LspManager.generateCompileCommands",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.generateCompileCommands", input.cwd);
+    const hasCmake = yield* fileSystem
+      .exists(path.join(canonicalCwd, "CMakeLists.txt"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!hasCmake) {
+      return {
+        ok: false,
+        output: "No CMakeLists.txt found in workspace root.",
+      };
+    }
+    const result = yield* runShellInCwd(
+      canonicalCwd,
+      "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+      90,
+    );
+    const buildDir = path.join(canonicalCwd, "build");
+    const hasDb = yield* fileSystem
+      .exists(path.join(buildDir, "compile_commands.json"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (result.exitCode === 0 && hasDb) {
+      yield* restartServer({
+        cwd: canonicalCwd,
+        serverKey: "clangd",
+        compileCommandsDir: buildDir,
+      }).pipe(Effect.ignore);
+      return {
+        ok: true,
+        compileCommandsDir: buildDir,
+        output: (result.stdout || result.stderr).slice(-2_000),
+      };
+    }
+    return {
+      ok: false,
+      output: (result.stderr || result.stdout || `cmake exited with code ${result.exitCode}`).slice(
+        -2_000,
+      ),
+    };
+  });
+
+  const runSnippet: LspManager["Service"]["runSnippet"] = Effect.fn("LspManager.runSnippet")(
+    function* (input) {
+      const canonicalCwd = yield* assertWorkspaceBoundCwd("server.runSnippet", input.cwd);
+      return yield* runShellInCwd(canonicalCwd, input.command, 30);
+    },
+  );
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1453,6 +1556,8 @@ const make = Effect.gen(function* () {
     getSystemStats,
     listProcesses,
     killProcess,
+    generateCompileCommands,
+    runSnippet,
     diagnostics,
     subscribeEvents,
   });

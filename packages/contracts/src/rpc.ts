@@ -204,6 +204,8 @@ import {
   LspDocumentSymbolsResult,
   LspFormatDocumentInput,
   LspFormatDocumentResult,
+  LspGenerateCompileCommandsInput,
+  LspGenerateCompileCommandsResult,
   LspInlayHintsInput,
   LspInlayHintsResult,
   LspRenameInput,
@@ -211,6 +213,8 @@ import {
   LspSignatureHelpResult,
   LspWorkspaceSymbolsInput,
   LspWorkspaceSymbolsResult,
+  ServerRunSnippetInput,
+  ServerRunSnippetResult,
   SystemStatsInput,
   SystemStatsResult,
   LspEnsureServerInput,
@@ -681,6 +685,8 @@ export const WS_METHODS = {
   serverGetSystemStats: "server.getSystemStats",
   serverListProcesses: "server.listProcesses",
   serverKillProcess: "server.killProcess",
+  lspGenerateCompileCommands: "lsp.generateCompileCommands",
+  serverRunSnippet: "server.runSnippet",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2387,6 +2393,18 @@ const WsServerKillProcessRpc = Rpc.make(WS_METHODS.serverKillProcess, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsLspGenerateCompileCommandsRpc = Rpc.make(WS_METHODS.lspGenerateCompileCommands, {
+  payload: LspGenerateCompileCommandsInput,
+  success: LspGenerateCompileCommandsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRunSnippetRpc = Rpc.make(WS_METHODS.serverRunSnippet, {
+  payload: ServerRunSnippetInput,
+  success: ServerRunSnippetResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3231,6 +3249,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSystemStatsRpc,
   WsServerListProcessesRpc,
   WsServerKillProcessRpc,
+  WsLspGenerateCompileCommandsRpc,
+  WsServerRunSnippetRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

@@ -12,8 +12,10 @@ import {
   DownloadIcon,
   LockIcon,
   RefreshCwIcon,
+  WrenchIcon,
   XIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -89,8 +91,10 @@ export function IdeLspStatusControl(props: {
       readonly compileCommandsDir?: string | undefined;
     },
   ) => void;
+  readonly onGenerateCompileCommands?: () => Promise<void>;
 }) {
   const gt = useGT();
+  const [generatingDb, setGeneratingDb] = useState(false);
   const activeKey: LspServerKey | null = props.activeLanguageId
     ? lspServerKeyForLanguage(props.activeLanguageId)
     : null;
@@ -211,8 +215,26 @@ export function IdeLspStatusControl(props: {
                   <T>Compilation database (compile_commands.json)</T>
                 </div>
                 {props.environments.compileCommandsDirs.length === 0 ? (
-                  <div className="text-3xs text-muted-foreground">
-                    <T>None found. Using fallback flags.</T>
+                  <div className="space-y-1.5">
+                    <div className="text-3xs text-muted-foreground">
+                      <T>None found. Using auto-discovered include paths.</T>
+                    </div>
+                    {props.onGenerateCompileCommands ? (
+                      <Button
+                        size="micro"
+                        variant="outline"
+                        disabled={generatingDb}
+                        onClick={() => {
+                          setGeneratingDb(true);
+                          void props
+                            .onGenerateCompileCommands?.()
+                            .finally(() => setGeneratingDb(false));
+                        }}
+                      >
+                        <WrenchIcon className="size-3" />
+                        {generatingDb ? <T>Generating…</T> : <T>Generate compile_commands.json</T>}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="max-h-28 space-y-0.5 overflow-y-auto">

@@ -1,11 +1,14 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CopyIcon, PlusIcon, TerminalSquareIcon, Trash2Icon } from "lucide-react";
+import { CopyIcon, PlayIcon, PlusIcon, TerminalSquareIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { toastManager } from "~/components/ui/toast";
+
+import { runServerSnippet } from "./useIdeLsp";
 
 interface CommandSnippet {
   readonly id: string;
@@ -42,7 +45,10 @@ function saveSnippets(items: readonly CommandSnippet[]): void {
   }
 }
 
-export function IdeSnippetsPopover() {
+export function IdeSnippetsPopover(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+}) {
   const gt = useGT();
   const [snippets, setSnippets] = useState<readonly CommandSnippet[]>(() =>
     loadSnippets([
@@ -52,9 +58,10 @@ export function IdeSnippetsPopover() {
         command: "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
       },
       {
-        id: "gpu-watch",
-        label: gt`Watch GPU`,
-        command: "watch -n 1 nvidia-smi",
+        id: "gpu-info",
+        label: gt`GPU summary`,
+        command:
+          "nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu --format=csv",
       },
       {
         id: "disk-top",
@@ -70,6 +77,12 @@ export function IdeSnippetsPopover() {
   );
   const [label, setLabel] = useState("");
   const [command, setCommand] = useState("");
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [lastOutput, setLastOutput] = useState<{
+    readonly label: string;
+    readonly exitCode: number;
+    readonly text: string;
+  } | null>(null);
 
   const handleCopy = (snippet: CommandSnippet) => {
     void navigator.clipboard?.writeText(snippet.command);
@@ -78,6 +91,26 @@ export function IdeSnippetsPopover() {
       title: gt`Copied command`,
       description: snippet.label,
     });
+  };
+
+  const handleRun = async (snippet: CommandSnippet) => {
+    if (runningId !== null) return;
+    setRunningId(snippet.id);
+    try {
+      const res = await runServerSnippet(props.environmentId, props.cwd, snippet.command);
+      if (!res) {
+        toastManager.add({ type: "error", title: gt`Failed to run snippet` });
+        return;
+      }
+      const combined = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+      setLastOutput({
+        label: snippet.label,
+        exitCode: res.exitCode,
+        text: combined || gt`(no output)`,
+      });
+    } finally {
+      setRunningId(null);
+    }
   };
 
   const handleAdd = () => {
@@ -115,12 +148,12 @@ export function IdeSnippetsPopover() {
           <T>Snippets</T>
         </span>
       </PopoverTrigger>
-      <PopoverPopup align="end" side="top" className="w-96">
+      <PopoverPopup align="end" side="top" className="w-[26rem]">
         <div className="space-y-2.5 text-xs">
           <div className="font-medium text-foreground">
             <T>SSH Command Snippets</T>
           </div>
-          <ul className="max-h-56 space-y-1 overflow-y-auto">
+          <ul className="max-h-52 space-y-1 overflow-y-auto">
             {snippets.map((snippet) => (
               <li
                 key={snippet.id}
@@ -133,6 +166,15 @@ export function IdeSnippetsPopover() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Run snippet`}
+                    disabled={runningId !== null}
+                    onClick={() => void handleRun(snippet)}
+                  >
+                    <PlayIcon className="size-3" />
+                  </Button>
                   <Button
                     size="icon-xs"
                     variant="ghost"
@@ -153,6 +195,25 @@ export function IdeSnippetsPopover() {
               </li>
             ))}
           </ul>
+          {lastOutput ? (
+            <div className="space-y-1 rounded border border-border/60 bg-muted/30 p-2">
+              <div className="flex items-center justify-between text-3xs">
+                <span className="font-medium text-foreground">{lastOutput.label}</span>
+                <span
+                  className={
+                    lastOutput.exitCode === 0
+                      ? "font-mono text-success"
+                      : "font-mono text-destructive-foreground"
+                  }
+                >
+                  exit {lastOutput.exitCode}
+                </span>
+              </div>
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-4xs text-muted-foreground">
+                {lastOutput.text}
+              </pre>
+            </div>
+          ) : null}
           <form
             className="space-y-1.5 border-t border-border/60 pt-2"
             onSubmit={(event) => {

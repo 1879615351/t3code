@@ -37,6 +37,7 @@ import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { toastManager } from "~/components/ui/toast";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -77,7 +78,12 @@ import { IdeSnippetsPopover } from "./IdeSnippetsPopover";
 import { IdeSshPortForwardPopover } from "./IdeSshPortForwardPopover";
 import { IdeSystemMonitorPopover } from "./IdeSystemMonitorPopover";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
-import { type IdeWorkspaceLspState, lspLanguageForPath, useIdeWorkspaceLsp } from "./useIdeLsp";
+import {
+  type IdeWorkspaceLspState,
+  lspLanguageForPath,
+  runLspGenerateCompileCommands,
+  useIdeWorkspaceLsp,
+} from "./useIdeLsp";
 
 export interface IdeWorkspaceProps {
   readonly environmentId: EnvironmentId;
@@ -352,7 +358,7 @@ function IdeStatusBar(props: {
       <IdeSystemMonitorPopover environmentId={props.environmentId} cwd={props.cwd} />
       <IdeGpuMonitorPopover environmentId={props.environmentId} />
       <IdeProcessManagerPopover environmentId={props.environmentId} />
-      <IdeSnippetsPopover />
+      <IdeSnippetsPopover environmentId={props.environmentId} cwd={props.cwd} />
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"
@@ -383,6 +389,22 @@ function IdeStatusBar(props: {
           }}
           onRestart={(serverKey, overrides) => {
             void props.lsp.restartServer(serverKey, overrides);
+          }}
+          onGenerateCompileCommands={async () => {
+            const res = await runLspGenerateCompileCommands(props.environmentId, props.cwd);
+            if (res?.ok) {
+              toastManager.add({
+                type: "success",
+                title: gt`Generated compile_commands.json`,
+                ...(res.compileCommandsDir ? { description: res.compileCommandsDir } : {}),
+              });
+            } else {
+              toastManager.add({
+                type: "error",
+                title: gt`Failed to generate compile_commands.json`,
+                description: res?.output ?? gt`Check CMakeLists.txt and cmake installation.`,
+              });
+            }
           }}
         />
         {props.activeTab?.kind === "file" ? (

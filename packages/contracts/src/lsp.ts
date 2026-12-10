@@ -428,6 +428,31 @@ export const HostProcessKillResult = Schema.Struct({
 });
 export type HostProcessKillResult = typeof HostProcessKillResult.Type;
 
+export const LspGenerateCompileCommandsInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type LspGenerateCompileCommandsInput = typeof LspGenerateCompileCommandsInput.Type;
+
+export const LspGenerateCompileCommandsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  compileCommandsDir: Schema.optional(TrimmedNonEmptyString),
+  output: Schema.String,
+});
+export type LspGenerateCompileCommandsResult = typeof LspGenerateCompileCommandsResult.Type;
+
+export const ServerRunSnippetInput = Schema.Struct({
+  cwd: NonBlankString,
+  command: TrimmedNonEmptyString,
+});
+export type ServerRunSnippetInput = typeof ServerRunSnippetInput.Type;
+
+export const ServerRunSnippetResult = Schema.Struct({
+  exitCode: Schema.Number,
+  stdout: Schema.String,
+  stderr: Schema.String,
+});
+export type ServerRunSnippetResult = typeof ServerRunSnippetResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

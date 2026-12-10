@@ -259,6 +259,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetSystemStats]: AuthOrchestrationReadScope,
   [WS_METHODS.serverListProcesses]: AuthOrchestrationReadScope,
   [WS_METHODS.serverKillProcess]: AuthTerminalOperateScope,
+  [WS_METHODS.lspGenerateCompileCommands]: AuthTerminalOperateScope,
+  [WS_METHODS.serverRunSnippet]: AuthTerminalOperateScope,
   [WS_METHODS.lspDiagnostics]: AuthFilesystemReadScope,
   [WS_METHODS.lspSubscribeEvents]: AuthFilesystemReadScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,

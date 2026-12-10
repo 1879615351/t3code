@@ -7,6 +7,7 @@ import {
   type LspCompletionResult,
   type LspDiagnosticsEntry,
   type LspFormatDocumentResult,
+  type LspGenerateCompileCommandsResult,
   type LspHoverResult,
   type LspInlayHintsResult,
   type LspLanguageId,
@@ -20,6 +21,7 @@ import {
   type LspSignatureHelpResult,
   type LspSyncDocumentAction,
   type LspWorkspaceSymbol,
+  type ServerRunSnippetResult,
   type SystemStatsResult,
 } from "@t3tools/contracts";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
@@ -429,6 +431,29 @@ export async function runServerKillProcess(
   const result = await runAtomCommand(appAtomRegistry, lspEnvironment.killProcess, {
     environmentId,
     input: { pid, signal },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspGenerateCompileCommands(
+  environmentId: EnvironmentId,
+  cwd: string,
+): Promise<LspGenerateCompileCommandsResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.generateCompileCommands, {
+    environmentId,
+    input: { cwd },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runServerSnippet(
+  environmentId: EnvironmentId,
+  cwd: string,
+  command: string,
+): Promise<ServerRunSnippetResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.runSnippet, {
+    environmentId,
+    input: { cwd, command },
   });
   return result._tag === "Success" ? result.value : null;
 }

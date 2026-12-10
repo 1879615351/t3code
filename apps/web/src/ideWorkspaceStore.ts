@@ -55,6 +55,7 @@ interface IdeWorkspaceStore {
   readonly diffLayout: IdeDiffLayout;
   readonly diffIgnoreWhitespace: boolean;
   readonly showInlineBlame: boolean;
+  readonly formatOnSave: boolean;
   readonly splitRatio: number;
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
   /** Not persisted: a reload should not jump the editor again. */
@@ -66,6 +67,7 @@ interface IdeWorkspaceStore {
   readonly setDiffLayout: (layout: IdeDiffLayout) => void;
   readonly setDiffIgnoreWhitespace: (ignore: boolean) => void;
   readonly toggleInlineBlame: () => void;
+  readonly toggleFormatOnSave: () => void;
   readonly openTab: (
     workspaceKey: string,
     spec: IdeTabSpec,
@@ -183,6 +185,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       diffLayout: "split",
       diffIgnoreWhitespace: false,
       showInlineBlame: true,
+      formatOnSave: false,
       splitRatio: 0.5,
       byWorkspace: {},
       reveal: null,
@@ -194,6 +197,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       setDiffLayout: (diffLayout) => set({ diffLayout }),
       setDiffIgnoreWhitespace: (diffIgnoreWhitespace) => set({ diffIgnoreWhitespace }),
       toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
+      toggleFormatOnSave: () => set((state) => ({ formatOnSave: !state.formatOnSave })),
       openTab: (workspaceKey, spec, options = {}) =>
         set((state) => {
           const preview = options.preview === true;
@@ -320,6 +324,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        formatOnSave,
         splitRatio,
         byWorkspace,
       }) => ({
@@ -328,6 +333,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        formatOnSave,
         splitRatio,
         byWorkspace,
       }),

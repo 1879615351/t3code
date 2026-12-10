@@ -617,19 +617,47 @@ function IdeFileTab(props: {
     useIdeWorkspaceStore.getState().keepTab(workspaceKey, tab.id);
   };
   const handleSave = () => {
-    flushFileSaveSession(saveTarget);
-    if (lsp.lspLanguage && lsp.serverStatus?.phase === "ready") {
-      const savedText = getProjectFileContents(environmentId, cwd, relativePath);
-      void runLspSyncDocument({
-        environmentId,
-        cwd,
-        path: relativePath,
-        languageId: lsp.lspLanguage,
-        action: "save",
-        version: 0,
-        ...(savedText !== null ? { text: savedText } : {}),
-      });
+    const finishSave = () => {
+      flushFileSaveSession(saveTarget);
+      if (lsp.lspLanguage && lsp.serverStatus?.phase === "ready") {
+        const savedText = getProjectFileContents(environmentId, cwd, relativePath);
+        void runLspSyncDocument({
+          environmentId,
+          cwd,
+          path: relativePath,
+          languageId: lsp.lspLanguage,
+          action: "save",
+          version: 0,
+          ...(savedText !== null ? { text: savedText } : {}),
+        });
+      }
+    };
+    const view = editorView;
+    const lang = lsp.lspLanguage;
+    if (
+      !useIdeWorkspaceStore.getState().formatOnSave ||
+      !file.writable ||
+      view === null ||
+      lang === null ||
+      lsp.serverStatus?.phase !== "ready"
+    ) {
+      finishSave();
+      return;
     }
+    void runLspFormatDocument({
+      environmentId,
+      cwd,
+      path: relativePath,
+      languageId: lang,
+    })
+      .then((result) => {
+        if (result && result.edits.length > 0) {
+          applyLspTextEdits(view, result.edits);
+        }
+      })
+      .finally(() => {
+        finishSave();
+      });
   };
   if (file.contents === null) {
     if (file.isPending) return <TabLoading />;

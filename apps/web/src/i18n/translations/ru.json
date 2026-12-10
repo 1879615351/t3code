@@ -13526,6 +13526,9 @@
   "b0e67819483ba238": "Не удалось скопировать упоминание",
   "95acc5776c80a51d": "Откройте чат для этого проекта и повторите попытку.",
   "da538f16f19de0d3": "Загрузка…",
+  "223cc605060de6d0": ["Uploaded ", ["count"], " file(s)"],
+  "748a5260d679c726": ["Skipped ", ["count"], " file(s) (>2 MB or unreadable)."],
+  "a3909c1982266b27": "Files must be readable text under 2 MB.",
   "4a60f865b23293c1": ["Поиск файлов ", ["projectName"]],
   "8e999a3e77c6d9cc": "New file",
   "b746ff89419e03ef": "New folder",
@@ -13555,6 +13558,13 @@
     "? This cannot be undone."
   ],
   "aba29e77e52bca46": "Delete",
+  "c786d3060f77b533": [
+    "Drop files to upload into ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "4f35510f82831e79": "Обозреватель файлов",
   "6e121d73fc197357": "Изменить размер обозревателя файлов",
   "d4f11bddd5433567": "Пароль файла",
@@ -14126,6 +14136,10 @@
   "1aca617d7bf65114": "Remote",
   "9d05421baf6e6d4b": "Local",
   "1ac91b484ff9d52e": "Toggle Problems panel",
+  "e62e6b20e0bc72bb": "Disable format on save",
+  "b4db6efc4678bb0d": "Enable format on save",
+  "69c6cb9567b2b679": "Fmt: On",
+  "88bdbef539f9fbf0": "Fmt: Off",
   "746805034a2074c6": "Hide inline Git blame",
   "4d59198ade7b0e4a": "Show inline Git blame",
   "bbc47b0b2774c73c": "Blame",

@@ -329,6 +329,7 @@ function IdeStatusBar(props: {
   const gt = useGT();
   const cursor = useIdeCursor();
   const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
+  const formatOnSave = useIdeWorkspaceStore((state) => state.formatOnSave);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const sshTarget =
     presentation?.entry.profile._tag === "Some" &&
@@ -376,19 +377,35 @@ function IdeStatusBar(props: {
           }}
         />
         {props.activeTab?.kind === "file" ? (
-          <button
-            type="button"
-            className={cn(
-              "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
-              showInlineBlame && "text-foreground",
-            )}
-            aria-label={showInlineBlame ? gt`Hide inline Git blame` : gt`Show inline Git blame`}
-            aria-pressed={showInlineBlame}
-            onClick={() => useIdeWorkspaceStore.getState().toggleInlineBlame()}
-          >
-            <GitCommitHorizontalIcon className="size-3" />
-            <span>{gt`Blame`}</span>
-          </button>
+          <>
+            {activeLspLanguage ? (
+              <button
+                type="button"
+                className={cn(
+                  "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+                  formatOnSave && "text-foreground",
+                )}
+                aria-label={formatOnSave ? gt`Disable format on save` : gt`Enable format on save`}
+                aria-pressed={formatOnSave}
+                onClick={() => useIdeWorkspaceStore.getState().toggleFormatOnSave()}
+              >
+                <span>{formatOnSave ? gt`Fmt: On` : gt`Fmt: Off`}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={cn(
+                "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+                showInlineBlame && "text-foreground",
+              )}
+              aria-label={showInlineBlame ? gt`Hide inline Git blame` : gt`Show inline Git blame`}
+              aria-pressed={showInlineBlame}
+              onClick={() => useIdeWorkspaceStore.getState().toggleInlineBlame()}
+            >
+              <GitCommitHorizontalIcon className="size-3" />
+              <span>{gt`Blame`}</span>
+            </button>
+          </>
         ) : null}
         {cursor && props.activeTab ? (
           <span>

@@ -241,6 +241,7 @@ export default function FileBrowserPanel({
   >(null);
   const [fileActionInput, setFileActionInput] = useState("");
   const [fileActionBusy, setFileActionBusy] = useState(false);
+  const [externalDragOver, setExternalDragOver] = useState(false);
 
   const openFileAction = useStableCallback(
     (
@@ -712,9 +713,67 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
+      onDragOver={(event) => {
+        if (hostFolder || dragMention.isDragInProgress()) return;
+        if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        if (!externalDragOver) setExternalDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!externalDragOver) return;
+        const related = event.relatedTarget as Node | null;
+        if (related && event.currentTarget.contains(related)) return;
+        setExternalDragOver(false);
+      }}
+      onDrop={(event) => {
+        if (hostFolder || dragMention.isDragInProgress()) return;
+        const droppedFiles = Array.from(event.dataTransfer.files);
+        if (droppedFiles.length === 0) return;
+        event.preventDefault();
+        setExternalDragOver(false);
+        const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+        void (async () => {
+          let uploaded = 0;
+          let skipped = 0;
+          for (const file of droppedFiles) {
+            if (!file.name || file.size > MAX_UPLOAD_BYTES) {
+              skipped += 1;
+              continue;
+            }
+            try {
+              const contents = await file.text();
+              const res = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+                environmentId,
+                input: { cwd, relativePath: file.name, contents },
+              });
+              if (res._tag === "Success") uploaded += 1;
+              else skipped += 1;
+            } catch {
+              skipped += 1;
+            }
+          }
+          if (uploaded > 0) {
+            handleRefresh();
+            toastManager.add({
+              type: "success",
+              title: gt`Uploaded ${{ count: uploaded }} file(s)`,
+              ...(skipped > 0
+                ? { description: gt`Skipped ${{ count: skipped }} file(s) (>2 MB or unreadable).` }
+                : {}),
+            });
+          } else if (skipped > 0) {
+            toastManager.add({
+              type: "error",
+              title: gt`Upload failed`,
+              description: gt`Files must be readable text under 2 MB.`,
+            });
+          }
+        })();
+      }}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = {
@@ -1021,6 +1080,13 @@ export default function FileBrowserPanel({
           ) : null}
         </DialogPopup>
       </Dialog>
+      {externalDragOver ? (
+        <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background/85 p-4 text-center text-xs font-medium text-foreground">
+          <T>
+            Drop files to upload into <Var>{projectName}</Var>
+          </T>
+        </div>
+      ) : null}
     </div>
   );
 }

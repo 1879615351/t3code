@@ -19,6 +19,7 @@ import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
   GitCompareArrowsIcon,
+  GitForkIcon,
   LaptopIcon,
   ListTreeIcon,
   LockIcon,
@@ -84,6 +85,7 @@ export interface IdeWorkspaceProps {
   readonly sideChatUnavailableReason: string | null;
   readonly onFocusComposer: () => void;
   readonly onOpenAgentChanges: (() => void) | null;
+  readonly onForkConversation?: (() => Promise<void>) | null;
   readonly shortcuts: {
     readonly filePicker: string | null;
     readonly projectSearch: string | null;
@@ -435,8 +437,10 @@ function IdeBreadcrumbBar(props: {
   readonly onGoBack: () => void;
   readonly onGoForward: () => void;
   readonly onQuickOpen: () => void;
+  readonly onForkConversation?: (() => Promise<void>) | null;
 }) {
   const gt = useGT();
+  const [forking, setForking] = useState(false);
   const path = props.activeTab ? tabPath(props.activeTab) : null;
   const segments = path ? path.split("/").filter(Boolean) : [];
   const isExternal = props.activeTab?.kind === "external-file";
@@ -496,6 +500,23 @@ function IdeBreadcrumbBar(props: {
           })
         )}
       </div>
+      {props.onForkConversation ? (
+        <button
+          type="button"
+          disabled={forking}
+          aria-label={gt`Fork conversation`}
+          className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+          onClick={() => {
+            setForking(true);
+            void props.onForkConversation?.().finally(() => setForking(false));
+          }}
+        >
+          <GitForkIcon className={cn("size-3", forking && "motion-safe:animate-pulse")} />
+          <span className="hidden sm:inline">
+            <T>Fork</T>
+          </span>
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label={gt`Quick open file`}
@@ -931,6 +952,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
           onGoBack={() => navigateHistory(-1)}
           onGoForward={() => navigateHistory(1)}
           onQuickOpen={() => setQuickOpenState({ open: true, initialQuery: "" })}
+          onForkConversation={props.onForkConversation ?? null}
         />
         <div className="min-h-0 flex-1">
           {activeTab ? (

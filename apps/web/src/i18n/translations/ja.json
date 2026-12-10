@@ -9091,6 +9091,7 @@
   "5ccdfad88d67abce": "スレッドのパンくずリスト",
   "e250dd3ecc9f364a": ["親スレッドを開く: ", ["title"]],
   "8db02b98d4297404": [["title"], " のスレッド操作"],
+  "0e86a1f42bfca046": "Fork conversation",
   "6776c8c65bce6d94": [
     {
       "i": 1,
@@ -12538,6 +12539,7 @@
   "e0cc566a0835c70d": "Search in files",
   "a8a06b667bbbff7a": "Back to chat",
   "d718c6608ae687b8": "No file open",
+  "63378c6a7e8a04a0": "Fork",
   "d908ce4ca7c76821": "Quick open",
   "d05f56d2129e990b": "Search",
   "9a4d512061499c95": "Source control",

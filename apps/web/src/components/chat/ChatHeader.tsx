@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, GitForkIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -28,6 +28,7 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -65,6 +66,7 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  onForkConversation?: (() => Promise<void>) | null | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -90,8 +92,10 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  onForkConversation,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const [forking, setForking] = useState(false);
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -427,6 +431,27 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread && onForkConversation ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              disabled={forking}
+              aria-label={gt`Fork conversation`}
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              onClick={() => {
+                setForking(true);
+                void onForkConversation().finally(() => setForking(false));
+              }}
+            />
+          }
+          label={gt`Fork conversation`}
+        >
+          <GitForkIcon className={cn("size-3.5", forking && "motion-safe:animate-pulse")} />
+        </SharedTooltipTrigger>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

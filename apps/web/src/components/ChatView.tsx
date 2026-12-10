@@ -3419,6 +3419,16 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const latestForkableRun =
+    !embedded && canOperateThread && isServerThread
+      ? (serverProjection?.runs
+          .toReversed()
+          .find((run) => run.status === "completed" || run.status === "interrupted") ?? null)
+      : null;
+  const onForkLatestRunStable = useStableCallback(async () => {
+    if (!latestForkableRun || !activeThread) return;
+    await onForkFromRunStable({ sourceThreadId: activeThread.id, runId: latestForkableRun.id });
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -4060,6 +4070,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              onForkConversation={latestForkableRun ? onForkLatestRunStable : null}
             />
           </header>
         )}
@@ -4735,6 +4746,7 @@ export default function ChatView(props: ChatViewProps) {
               sideChatUnavailableReason={sideChatDisabledReason}
               onFocusComposer={scheduleComposerFocusStable}
               onOpenAgentChanges={diffAvailable ? openChangesFromThreadPanelStable : null}
+              onForkConversation={latestForkableRun ? onForkLatestRunStable : null}
               shortcuts={{
                 filePicker: shortcutLabelForCommand(keybindings, "filePicker.toggle"),
                 projectSearch: shortcutLabelForCommand(keybindings, "projectSearch.toggle"),

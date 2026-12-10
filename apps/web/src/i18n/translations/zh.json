@@ -8775,6 +8775,7 @@
   "5ccdfad88d67abce": "会话路径导航",
   "e250dd3ecc9f364a": ["打开父会话：", ["title"]],
   "8db02b98d4297404": [["title"], " 的会话操作"],
+  "0e86a1f42bfca046": "Fork conversation",
   "6776c8c65bce6d94": [
     "在 ",
     {
@@ -12129,6 +12130,7 @@
   "e0cc566a0835c70d": "在文件中搜索",
   "a8a06b667bbbff7a": "返回对话模式",
   "d718c6608ae687b8": "No file open",
+  "63378c6a7e8a04a0": "Fork",
   "d908ce4ca7c76821": "Quick open",
   "d05f56d2129e990b": "搜索",
   "9a4d512061499c95": "源代码管理",

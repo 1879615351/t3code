@@ -19,6 +19,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -115,6 +116,10 @@ export interface RemoteT3RunnerOptions {
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
   readonly releaseBaseUrl?: string | null;
+  /** Local archive file to stream over SSH when the remote lacks `archiveVersion`. */
+  readonly uploadArchivePath?: string | null;
+  /** Local directory holding `t3-<version>-<platform>.tar.gz` archives to stream over SSH. */
+  readonly uploadArchiveDir?: string | null;
 }
 
 export interface SshEnvironmentManagerOptions {
@@ -158,9 +163,16 @@ function isNodeScriptRunner(runner: RemoteT3RunnerOptions | undefined): boolean 
   return Boolean(runner?.nodeScriptPath?.trim());
 }
 
+function hasUploadArchiveSource(runner: RemoteT3RunnerOptions | undefined): boolean {
+  return Boolean(runner?.uploadArchivePath?.trim() || runner?.uploadArchiveDir?.trim());
+}
+
 function sshRunnerLogFields(runner: RemoteT3RunnerOptions | undefined) {
   if (runner?.nodeScriptPath?.trim()) {
     return { runner: "node-script", nodeScriptPath: runner.nodeScriptPath.trim() };
+  }
+  if (hasUploadArchiveSource(runner) && runner?.archiveVersion?.trim()) {
+    return { runner: "upload", archiveVersion: runner.archiveVersion.trim() };
   }
   if (runner?.archiveVersion?.trim()) {
     return { runner: "archive", archiveVersion: runner.archiveVersion.trim() };
@@ -208,11 +220,17 @@ const RemoteLaunchResult = Schema.Struct({
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
 });
 
+const RemoteUploadProbeResult = Schema.Struct({
+  ready: Schema.Boolean,
+  platformKey: Schema.NullOr(Schema.String),
+});
+
 const RemotePairingResult = Schema.Struct({
   credential: Schema.String,
 });
 
 const decodeRemoteLaunchResult = Schema.decodeEffect(fromLenientJson(RemoteLaunchResult));
+const decodeRemoteUploadProbeResult = Schema.decodeEffect(fromLenientJson(RemoteUploadProbeResult));
 const decodeRemotePairingResult = Schema.decodeEffect(fromLenientJson(RemotePairingResult));
 
 const decodeRemoteJsonOutput = <A, E>(
@@ -237,6 +255,9 @@ const decodeRemoteJsonOutput = <A, E>(
 
 const decodeRemoteLaunchOutput = (stdout: string) =>
   decodeRemoteJsonOutput(stdout, decodeRemoteLaunchResult);
+
+const decodeRemoteUploadProbeOutput = (stdout: string) =>
+  decodeRemoteJsonOutput(stdout, decodeRemoteUploadProbeResult);
 
 const decodeRemotePairingOutput = (stdout: string) =>
   decodeRemoteJsonOutput(stdout, decodeRemotePairingResult);
@@ -1174,6 +1195,100 @@ if [ -f "$LOG_FILE" ]; then
 fi
 `;
 
+const REMOTE_UPLOAD_PROBE_SCRIPT = `set -eu
+T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
+T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+T3_READY=false
+T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
+if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+  T3_READY=true
+elif [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
+  T3_READY=true
+fi
+case "$(uname -s) $(uname -m)" in
+  "Darwin arm64") T3_PLATFORM_KEY='"darwin-arm64"' ;;
+  "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY='"linux-arm64"' ;;
+  "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY='"linux-x64"' ;;
+  *) T3_PLATFORM_KEY='null' ;;
+esac
+printf '{"ready":%s,"platformKey":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY"
+`;
+
+const REMOTE_UPLOAD_INSTALL_SCRIPT = `set -eu
+T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
+T3_ARCHIVE=@@T3_ARCHIVE@@
+T3_EXPECTED=@@T3_EXPECTED_SHA256@@
+T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+t3_runtime_ready() {
+  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+}
+if t3_runtime_ready; then
+  cat >/dev/null
+  exit 0
+fi
+mkdir -p "$HOME/.t3/runtime/versions"
+T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+T3_LOCK_WAITED=0
+T3_LOCK_UNOWNED=0
+while ! (set -C; printf '%s\\n' "$$" > "$T3_LOCK") 2>/dev/null; do
+  T3_LOCK_OWNER="$(cat "$T3_LOCK" 2>/dev/null || true)"
+  if [ -n "$T3_LOCK_OWNER" ]; then
+    T3_LOCK_UNOWNED=0
+    if ! kill -0 "$T3_LOCK_OWNER" 2>/dev/null; then
+      rm -rf "$T3_LOCK"
+      continue
+    fi
+  else
+    T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
+    if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then
+      rm -rf "$T3_LOCK"
+      continue
+    fi
+  fi
+  if [ "$T3_LOCK_WAITED" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
+    printf 'Another t3 %s installation has held %s for too long.\\n' "$T3_ARCHIVE_VERSION" "$T3_LOCK" >&2
+    exit 1
+  fi
+  sleep 1
+  T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))
+done
+trap 'rm -rf "$T3_LOCK"' EXIT
+if t3_runtime_ready; then
+  cat >/dev/null
+  exit 0
+fi
+if ! command -v tar >/dev/null 2>&1; then
+  printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
+  exit 1
+fi
+T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
+cat > "$T3_STAGING/$T3_ARCHIVE"
+if command -v sha256sum >/dev/null 2>&1; then
+  T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+else
+  T3_ACTUAL="$(shasum -a 256 < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+fi
+if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
+  printf 'Checksum mismatch for uploaded %s.\\n' "$T3_ARCHIVE" >&2
+  exit 1
+fi
+if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
+  if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T3_TAR_ERROR" >&2
+  else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T3_ARCHIVE" >&2
+  fi
+  exit 1
+fi
+rm -f "$T3_STAGING/$T3_ARCHIVE"
+if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
+  printf 'The uploaded t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2
+  exit 1
+fi
+printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
+rm -rf "$T3_RUNTIME_DIR"
+mv "$T3_STAGING" "$T3_RUNTIME_DIR"
+`;
+
 export class SshInvalidArchiveVersionError extends Schema.TaggedError<SshInvalidArchiveVersionError>()(
   "SshInvalidArchiveVersionError",
   { archiveVersion: Schema.String },
@@ -1296,6 +1411,155 @@ const remoteLoginShellArgs = (args = "") => [
   ),
 ];
 
+const EXACT_SHA256 = /^[0-9a-f]{64}$/u;
+
+export function buildRemoteUploadProbeScript(archiveVersion: string): string {
+  const trimmed = archiveVersion.trim();
+  if (!EXACT_ARCHIVE_VERSION.test(trimmed)) {
+    throw new SshInvalidArchiveVersionError({ archiveVersion: trimmed });
+  }
+  return stripTrailingNewlines(
+    applyScriptPlaceholders(REMOTE_UPLOAD_PROBE_SCRIPT, {
+      T3_ARCHIVE_VERSION: shellSingleQuote(trimmed),
+    }),
+  );
+}
+
+export function buildRemoteUploadInstallScript(input: {
+  readonly archiveVersion: string;
+  readonly archiveName: string;
+  readonly expectedSha256: string;
+}): string {
+  const archiveVersion = input.archiveVersion.trim();
+  if (!EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
+    throw new SshInvalidArchiveVersionError({ archiveVersion });
+  }
+  const expectedSha256 = input.expectedSha256.trim().toLowerCase();
+  if (!EXACT_SHA256.test(expectedSha256)) {
+    throw new SshLaunchError({
+      message: "Uploaded remote t3 archive requires a valid SHA-256 digest.",
+      stdout: "",
+    });
+  }
+  return stripTrailingNewlines(
+    applyScriptPlaceholders(REMOTE_UPLOAD_INSTALL_SCRIPT, {
+      T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T3_ARCHIVE: shellSingleQuote(input.archiveName),
+      T3_EXPECTED_SHA256: shellSingleQuote(expectedSha256),
+      T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
+    }),
+  );
+}
+
+export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedRemoteRuntime")(
+  function* (
+    target: DesktopSshEnvironmentTarget,
+    input: SshAuth.SshAuthOptions | undefined,
+    runner: RemoteT3RunnerOptions | undefined,
+  ): Effect.fn.Return<
+    { readonly uploaded: boolean },
+    SshCommandError | SshInvalidTargetError | SshLaunchError,
+    ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
+  > {
+    if (isNodeScriptRunner(runner) || !hasUploadArchiveSource(runner)) {
+      return { uploaded: false };
+    }
+    const archiveVersion = runner?.archiveVersion?.trim() ?? "";
+    if (!EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
+      return yield* new SshLaunchError({
+        message: `'${archiveVersion}' is not an exact t3 version and cannot name a runtime directory.`,
+        stdout: "",
+      });
+    }
+    const probeResult = yield* runSshCommand(target, {
+      remoteCommandArgs: ["sh", "-s"],
+      stdin: buildRemoteUploadProbeScript(archiveVersion),
+      timeoutMs: SSH_READY_TIMEOUT_MS,
+      ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+      ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
+      ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    });
+    const probe = yield* decodeRemoteUploadProbeOutput(probeResult.stdout).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SshLaunchError({
+            message: "SSH remote runtime probe returned unparseable output.",
+            stdout: probeResult.stdout,
+            cause,
+          }),
+      ),
+    );
+    if (probe.ready) {
+      return { uploaded: false };
+    }
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const explicitPath = runner?.uploadArchivePath?.trim() || "";
+    let localArchivePath: string | null = null;
+    if (explicitPath.length > 0) {
+      localArchivePath = explicitPath;
+    } else if (runner?.uploadArchiveDir?.trim() && probe.platformKey !== null) {
+      const candidate = pathService.join(
+        runner.uploadArchiveDir.trim(),
+        `t3-${archiveVersion}-${probe.platformKey}.tar.gz`,
+      );
+      const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
+      if (exists) localArchivePath = candidate;
+    }
+    if (localArchivePath === null) {
+      yield* Effect.logWarning("ssh.remoteServer.upload.skipped", {
+        ...sshTargetLogFields(target),
+        archiveVersion,
+        platformKey: probe.platformKey,
+      });
+      return { uploaded: false };
+    }
+    const archiveBytes = yield* fileSystem.readFile(localArchivePath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SshLaunchError({
+            message: `Could not read local remote runtime archive '${localArchivePath}'.`,
+            stdout: "",
+            cause,
+          }),
+      ),
+    );
+    const digestService = yield* Digest.Digest;
+    const expectedSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, archiveBytes));
+    const archiveName = pathService.basename(localArchivePath);
+    yield* Effect.logInfo("ssh.remoteServer.upload.start", {
+      ...sshTargetLogFields(target),
+      archiveVersion,
+      archiveName,
+      byteLength: archiveBytes.byteLength,
+    });
+    yield* runSshCommand(target, {
+      remoteCommandArgs: [
+        "sh",
+        "-c",
+        shellSingleQuote(
+          buildRemoteUploadInstallScript({
+            archiveVersion,
+            archiveName,
+            expectedSha256,
+          }),
+        ),
+      ],
+      stdin: archiveBytes,
+      timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+      ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+      ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
+      ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    });
+    yield* Effect.logInfo("ssh.remoteServer.upload.succeeded", {
+      ...sshTargetLogFields(target),
+      archiveVersion,
+      archiveName,
+    });
+    return { uploaded: true };
+  },
+);
+
 export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemoteServer")(
   function* (
     target: DesktopSshEnvironmentTarget,
@@ -1307,6 +1571,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     SshCommandError | SshInvalidTargetError | SshLaunchError,
     ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
   > {
+    yield* ensureUploadedRemoteRuntime(target, input, runner);
     const stateKey = yield* remoteStateKey(target);
     const validId = validLauncherId(launcherId);
     const launchArgs = validId === null ? stateKey : `${stateKey} ${validId}`;

@@ -1512,4 +1512,77 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       assert.isFalse(yield* fs.exists(`${stateDir}/pid`), "the stopped server is still on record");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.live(
+    "uploads a local archive over ssh when the remote runtime is missing, then skips it once installed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-upload-" });
+        const home = `${root}/home`;
+        const bundleRoot = `${root}/bundle/t3-0.9.9`;
+        const archivePath = `${root}/t3-0.9.9-linux-x64.tar.gz`;
+        yield* fs.makeDirectory(home, { recursive: true });
+        yield* fs.makeDirectory(bundleRoot, { recursive: true });
+        yield* fs.writeFileString(
+          `${bundleRoot}/t3`,
+          '#!/bin/sh\nif [ "$1" = "--version" ]; then echo \'t3 v0.9.9\'; exit 0; fi\nexit 0\n',
+        );
+        yield* fs.chmod(`${bundleRoot}/t3`, 0o755);
+        const tarExit = yield* realSpawner
+          .spawn(
+            ChildProcess.make("tar", ["-czf", archivePath, "-C", `${root}/bundle`, "t3-0.9.9"]),
+          )
+          .pipe(Effect.flatMap((proc) => proc.exitCode));
+        assert.strictEqual(Number(tarExit), 0);
+
+        const sshAsLocalShell = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand" || command.command !== "ssh") {
+            return realSpawner.spawn(command);
+          }
+          const remoteArgs = command.args.slice(command.args.indexOf("--") + 2);
+          // Remote command args passed via shellSingleQuote are stripped of outer single quotes
+          // when executed directly without a remote sshd login shell layer.
+          const [remote = "sh", ...rest] = remoteArgs.map((word) => {
+            const text = String(word);
+            return text.startsWith("'") && text.endsWith("'")
+              ? text.slice(1, -1).replaceAll("'\\''", "'")
+              : text;
+          });
+          return realSpawner.spawn(
+            ChildProcess.make(remote, rest, {
+              ...command.options,
+              env: { PATH: process.env.PATH ?? "", HOME: home },
+              extendEnv: false,
+            }),
+          );
+        });
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
+        const runner: SshTunnel.RemoteT3RunnerOptions = {
+          archiveVersion: "0.9.9",
+          uploadArchivePath: archivePath,
+        };
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
+        );
+
+        const first = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          Effect.provide(layer),
+        );
+        assert.isTrue(first.uploaded);
+        assert.isTrue(yield* fs.exists(`${home}/.t3/runtime/versions/0.9.9/t3`));
+        assert.strictEqual(
+          (yield* fs.readFileString(`${home}/.t3/runtime/versions/0.9.9/.install-complete`)).trim(),
+          "0.9.9",
+        );
+
+        const second = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          Effect.provide(layer),
+        );
+        assert.isFalse(second.uploaded);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

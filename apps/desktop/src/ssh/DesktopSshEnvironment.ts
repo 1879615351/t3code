@@ -83,10 +83,24 @@ export interface DesktopSshEnvironmentLayerOptions {
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
 
+const REMOTE_UPLOAD_ARCHIVE_PATH_ENV = "T3CODE_REMOTE_UPLOAD_ARCHIVE_PATH";
+const REMOTE_UPLOAD_ARCHIVE_DIR_ENV = "T3CODE_REMOTE_UPLOAD_ARCHIVE_DIR";
+
 export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   env: NodeJS.ProcessEnv,
 ): SshTunnel.RemoteT3RunnerOptions => {
+  const uploadArchivePath = env[REMOTE_UPLOAD_ARCHIVE_PATH_ENV]?.trim() || undefined;
+  const uploadArchiveDir = env[REMOTE_UPLOAD_ARCHIVE_DIR_ENV]?.trim() || undefined;
+  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
+  if (uploadArchivePath !== undefined || uploadArchiveDir !== undefined) {
+    return {
+      archiveVersion: environment.appVersion,
+      ...(uploadArchivePath === undefined ? {} : { uploadArchivePath }),
+      ...(uploadArchiveDir === undefined ? {} : { uploadArchiveDir }),
+      ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
+    };
+  }
   const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteT3ServerEntryPath);
   if (environment.isDevelopment && devRemoteEntryPath !== undefined) {
     return {
@@ -94,7 +108,6 @@ export const resolveDesktopSshCliRunner = (
       nodeEngineRange: serverPackageJson.engines.node,
     };
   }
-  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   return {
     archiveVersion: environment.appVersion,
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),

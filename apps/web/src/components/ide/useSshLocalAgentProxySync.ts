@@ -50,32 +50,47 @@ export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): 
       return;
     }
     let cancelled = false;
-    void (async () => {
-      const minted = await runAtomCommand(
-        appAtomRegistry,
-        remoteWorkspaceEnvironment.mintLocalAgentProxyToken,
-        {
-          environmentId: primaryEnvironmentId,
-          input: {},
-        },
-      );
-      if (cancelled || minted._tag !== "Success" || minted.value.providers.length === 0) {
-        return;
+    let inFlight = false;
+    const syncProxy = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const minted = await runAtomCommand(
+          appAtomRegistry,
+          remoteWorkspaceEnvironment.mintLocalAgentProxyToken,
+          {
+            environmentId: primaryEnvironmentId,
+            input: {},
+          },
+        );
+        if (cancelled || minted._tag !== "Success" || minted.value.providers.length === 0) {
+          return;
+        }
+        await runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerLocalAgentProxy, {
+          environmentId,
+          input: {
+            proxyBaseUrl: `http://127.0.0.1:${reverseProxyPort}`,
+            proxyToken: minted.value.token,
+            ...(remoteHttpBaseUrl ? { remoteHttpBaseUrl } : {}),
+            ...(remoteBearerToken ? { remoteBearerToken } : {}),
+            ...(remoteLabel ? { remoteLabel } : {}),
+            providers: minted.value.providers,
+          },
+        });
+      } finally {
+        inFlight = false;
       }
-      await runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerLocalAgentProxy, {
-        environmentId,
-        input: {
-          proxyBaseUrl: `http://127.0.0.1:${reverseProxyPort}`,
-          proxyToken: minted.value.token,
-          ...(remoteHttpBaseUrl ? { remoteHttpBaseUrl } : {}),
-          ...(remoteBearerToken ? { remoteBearerToken } : {}),
-          ...(remoteLabel ? { remoteLabel } : {}),
-          providers: minted.value.providers,
-        },
-      });
-    })();
+    };
+    void syncProxy();
+    const handleResume = () => {
+      void syncProxy();
+    };
+    window.addEventListener("focus", handleResume);
+    window.addEventListener("online", handleResume);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", handleResume);
+      window.removeEventListener("online", handleResume);
     };
   }, [
     environmentId,

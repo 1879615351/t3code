@@ -6638,6 +6638,9 @@
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
   "2c4f9f71f3cb9adf": "Toggle IDE mode",
+  "8b1422bd7ec4ba35": "IDE: Toggle Problems panel",
+  "0c612db69d9e885a": "IDE: Toggle Outline panel",
+  "121f4d55f01fa6f3": "IDE: Toggle inline Git blame",
   "8253bf01dd74b3f5": "Go to file",
   "a98430e73239726f": "Add project",
   "5e80a98bcdfca4b7": "Open WSL folder",
@@ -12756,6 +12759,39 @@
       "v": "v"
     }
   ],
+  "1b3519ca50256b73": "Search files by name, or type :line to jump…",
+  "8d31c00f87a9640a": "Open a file first to jump to a line.",
+  "bbe3872901ccbe09": [
+    "Go to line ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    }
+  ],
+  "39c997e3ab84d298": [
+    "Type a line number in",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "db3787bf04336c52": "Searching files…",
+  "115c69de3202f664": "Open",
   "56e766a9b5d80a9e": "Search file contents",
   "add8167a1410648f": "Match case",
   "461ee89588d5a7df": "Match whole word",
@@ -12838,6 +12874,9 @@
   "bbc47b0b2774c73c": "Blame",
   "d32cb3f6467246f3": ["Ln ", ["line"], ", Col ", ["column"], " (", ["selected"], " selected)"],
   "eecfa496d4ea5786": ["Ln ", ["line"], ", Col ", ["column"]],
+  "9c9b21ab4341485c": "Navigate back",
+  "173d5bb710ec8225": "Navigate forward",
+  "4aadc345aa57985d": "Quick open file",
   "fcced688a36cb74a": "IDE views",
   "7d9dcb1a9ba3c611": "Explorer",
   "37f93cf8a394f529": "Search",
@@ -12852,6 +12891,8 @@
   "5b247d1cb16810f8": "Go to file",
   "e0cc566a0835c70d": "Search in files",
   "a8a06b667bbbff7a": "Back to chat",
+  "d718c6608ae687b8": "No file open",
+  "d908ce4ca7c76821": "Quick open",
   "d05f56d2129e990b": "Search",
   "9a4d512061499c95": "Source control",
   "26397f57054a529f": "Outline",
@@ -22663,7 +22704,6 @@
   "e5f0a740f34abf81": "open run",
   "b64bad46b0393fcc": "read the run",
   "8779da9f65deb1b4": "filter",
-  "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
       "count",

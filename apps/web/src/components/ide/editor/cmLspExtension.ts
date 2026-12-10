@@ -117,6 +117,55 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
     },
   );
 
+  function renderHoverMarkdown(container: HTMLElement, markdown: string): void {
+    const fenceRegex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/gu;
+    let lastIndex = 0;
+
+    const appendProse = (text: string) => {
+      for (const block of text.split(/\n{2,}/u)) {
+        const trimmed = block.trim();
+        if (!trimmed) continue;
+        if (/^-{3,}$/u.test(trimmed)) {
+          const hr = document.createElement("hr");
+          hr.className = "my-1.5 border-border/60";
+          container.appendChild(hr);
+          continue;
+        }
+        const p = document.createElement("p");
+        p.className = "my-1 whitespace-pre-wrap break-words text-xs leading-relaxed";
+        const parts = trimmed.split(/(`[^`]+`)/gu);
+        for (const part of parts) {
+          if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+            const code = document.createElement("code");
+            code.className = "rounded bg-muted px-1 py-0.5 font-mono text-3xs";
+            code.textContent = part.slice(1, -1);
+            p.appendChild(code);
+          } else {
+            p.appendChild(document.createTextNode(part));
+          }
+        }
+        container.appendChild(p);
+      }
+    };
+
+    let match: RegExpExecArray | null = fenceRegex.exec(markdown);
+    while (match !== null) {
+      if (match.index > lastIndex) {
+        appendProse(markdown.slice(lastIndex, match.index));
+      }
+      const pre = document.createElement("pre");
+      pre.className =
+        "my-1 overflow-x-auto rounded bg-muted/70 px-2 py-1.5 font-mono text-3xs leading-relaxed text-foreground";
+      pre.textContent = (match[2] ?? "").replace(/\n$/u, "");
+      container.appendChild(pre);
+      lastIndex = match.index + match[0].length;
+      match = fenceRegex.exec(markdown);
+    }
+    if (lastIndex < markdown.length) {
+      appendProse(markdown.slice(lastIndex));
+    }
+  }
+
   const hover = hoverTooltip(
     async (view, pos) => {
       if (!options.enabled()) return null;
@@ -134,17 +183,13 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
         create() {
           const dom = document.createElement("div");
           dom.className =
-            "max-w-lg max-h-64 overflow-auto rounded-md border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md";
-          const pre = document.createElement("pre");
-          pre.className =
-            "m-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed";
-          pre.textContent = contents;
-          dom.appendChild(pre);
+            "max-w-xl max-h-64 overflow-auto rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md";
+          renderHoverMarkdown(dom, contents);
           return { dom };
         },
       };
     },
-    { hoverTime: 350 },
+    { hoverTime: 300 },
   );
 
   const keys = keymap.of([

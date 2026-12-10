@@ -9,6 +9,9 @@ import { T, useGT } from "gt-react";
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChevronRightIcon,
   FilesIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -52,6 +55,7 @@ import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
 import { IdeOutlinePanel } from "./IdeOutlinePanel";
 import { pathBaseName, shortRef } from "./idePaths";
 import { IdeProblemsPanel } from "./IdeProblemsPanel";
+import { IdeQuickOpenDialog } from "./IdeQuickOpenDialog";
 import { IdeSearchPanel } from "./IdeSearchPanel";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
 import { type IdeWorkspaceLspState, lspLanguageForPath, useIdeWorkspaceLsp } from "./useIdeLsp";
@@ -271,6 +275,101 @@ function EmptyEditor(props: { readonly shortcuts: IdeWorkspaceProps["shortcuts"]
   );
 }
 
+interface IdeNavHistoryEntry {
+  readonly spec: IdeTabSpec;
+  readonly line?: number;
+}
+
+interface IdeNavHistoryState {
+  readonly entries: ReadonlyArray<IdeNavHistoryEntry>;
+  readonly index: number;
+}
+
+const EMPTY_NAV_HISTORY: IdeNavHistoryState = { entries: [], index: -1 };
+
+function IdeBreadcrumbBar(props: {
+  readonly activeTab: IdeTabSpec | null;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly onGoBack: () => void;
+  readonly onGoForward: () => void;
+  readonly onQuickOpen: () => void;
+}) {
+  const gt = useGT();
+  const path = props.activeTab ? tabPath(props.activeTab) : null;
+  const segments = path ? path.split("/").filter(Boolean) : [];
+  const isExternal = props.activeTab?.kind === "external-file";
+
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border/60 bg-background/80 px-2 text-3xs text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          disabled={!props.canGoBack}
+          aria-label={gt`Navigate back`}
+          className="flex size-5 cursor-pointer items-center justify-center rounded hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          onClick={props.onGoBack}
+        >
+          <ArrowLeftIcon className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          disabled={!props.canGoForward}
+          aria-label={gt`Navigate forward`}
+          className="flex size-5 cursor-pointer items-center justify-center rounded hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          onClick={props.onGoForward}
+        >
+          <ArrowRightIcon className="size-3.5" />
+        </button>
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+        {isExternal ? (
+          <span className="mr-1 inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-4xs text-muted-foreground">
+            <LockIcon className="size-2.5" />
+            <T>Read-only</T>
+          </span>
+        ) : null}
+        {segments.length === 0 ? (
+          <span className="truncate text-muted-foreground/70">
+            <T>No file open</T>
+          </span>
+        ) : (
+          segments.map((segment, index) => {
+            const isLast = index === segments.length - 1;
+            const key = segments.slice(0, index + 1).join("/");
+            return (
+              <span key={key} className="flex shrink-0 items-center gap-0.5">
+                {index > 0 ? (
+                  <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground/50" />
+                ) : null}
+                <span
+                  className={cn(
+                    "font-mono",
+                    isLast ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {segment}
+                </span>
+              </span>
+            );
+          })
+        )}
+      </div>
+      <button
+        type="button"
+        aria-label={gt`Quick open file`}
+        className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        onClick={props.onQuickOpen}
+      >
+        <SearchIcon className="size-3" />
+        <span className="hidden sm:inline">
+          <T>Quick open</T>
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export default function IdeWorkspace(props: IdeWorkspaceProps) {
   const gt = useGT();
   const { environmentId, cwd, threadKey } = props;
@@ -289,6 +388,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     readonly title: string;
     readonly locations: ReadonlyArray<LspLocation>;
   } | null>(null);
+  const [quickOpenState, setQuickOpenState] = useState<{
+    readonly open: boolean;
+    readonly initialQuery: string;
+  }>({ open: false, initialQuery: "" });
+  const [navHistory, setNavHistory] = useState<{
+    readonly key: string;
+    readonly state: IdeNavHistoryState;
+  }>({ key: workspaceKey, state: EMPTY_NAV_HISTORY });
+  const currentNav = navHistory.key === workspaceKey ? navHistory.state : EMPTY_NAV_HISTORY;
   const [pending, setPending] = useState<{
     readonly key: string;
     readonly paths: ReadonlySet<string>;
@@ -317,11 +425,36 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     edge: "right",
   });
 
-  const openTab = useStableCallback((spec: IdeTabSpec, preview: boolean, line?: number) =>
-    useIdeWorkspaceStore
-      .getState()
-      .openTab(workspaceKey, spec, { preview, ...(line === undefined ? {} : { line }) }),
+  const pushNavHistory = useStableCallback((spec: IdeTabSpec, line?: number) => {
+    setNavHistory((current) => {
+      const base = current.key === workspaceKey ? current.state : EMPTY_NAV_HISTORY;
+      const top = base.entries[base.index];
+      if (top && top.spec.id === spec.id && top.line === line) return current;
+      const sliced = base.entries.slice(0, base.index + 1);
+      const nextEntries = [...sliced, { spec, ...(line === undefined ? {} : { line }) }].slice(-50);
+      return {
+        key: workspaceKey,
+        state: { entries: nextEntries, index: nextEntries.length - 1 },
+      };
+    });
+  });
+
+  const openTab = useStableCallback(
+    (spec: IdeTabSpec, preview: boolean, line?: number, recordHistory = true) => {
+      if (recordHistory) pushNavHistory(spec, line);
+      useIdeWorkspaceStore
+        .getState()
+        .openTab(workspaceKey, spec, { preview, ...(line === undefined ? {} : { line }) });
+    },
   );
+  const navigateHistory = useStableCallback((delta: -1 | 1) => {
+    const base = navHistory.key === workspaceKey ? navHistory.state : EMPTY_NAV_HISTORY;
+    const nextIndex = base.index + delta;
+    const target = base.entries[nextIndex];
+    if (!target) return;
+    setNavHistory({ key: workspaceKey, state: { entries: base.entries, index: nextIndex } });
+    openTab(target.spec, false, target.line, false);
+  });
   const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) =>
     openTab(isHostPath(path) ? ideExternalFileTab(path) : ideFileTab(path), preview, line),
   );
@@ -346,6 +479,19 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
       false,
     );
   });
+  const openWorkingDiff = useStableCallback((relativePath: string, line?: number) => {
+    openTab(
+      ideDiffTab({ ref: "HEAD", path: relativePath }, { ref: null, path: relativePath }),
+      false,
+      line,
+    );
+  });
+  const handleGoToLine = useStableCallback((line: number) => {
+    if (!activeTab) return;
+    if (activeTab.kind === "file" || activeTab.kind === "external-file") {
+      openTab(activeTab, false, line);
+    }
+  });
   const fixDiagnosticsWithAgent = useStableCallback((entry: LspDiagnosticsEntry) => {
     const draft = ideFixDiagnosticsDraft(entry);
     if (props.onAskInSideChat) {
@@ -369,6 +515,37 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     if (activeTab === null) setIdeCursor(null);
   }, [activeTab]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers IDE keyboard shortcuts (Cmd/Ctrl+P Quick Open, Ctrl+G Go to Line, Alt+Left/Right navigation) on window while mounted
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === "p") {
+          event.preventDefault();
+          setQuickOpenState({ open: true, initialQuery: "" });
+          return;
+        }
+      }
+      if (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === "g") {
+          event.preventDefault();
+          setQuickOpenState({ open: true, initialQuery: ":" });
+          return;
+        }
+      }
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          navigateHistory(-1);
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          navigateHistory(1);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigateHistory]);
+
   const tabContext: IdeTabContext = {
     environmentId,
     cwd,
@@ -386,8 +563,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     onOpenLocation: openLocation,
     onShowReferences: showReferences,
     onOpenCommitDiff: openCommitDiff,
+    onOpenWorkingDiff: openWorkingDiff,
   };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.relativePath : null;
+  const activeOutlinePath =
+    activeTab?.kind === "file"
+      ? activeTab.relativePath
+      : activeTab?.kind === "external-file"
+        ? activeTab.path
+        : null;
   const problemCount = lsp.errorCount + lsp.warningCount;
 
   // The top row is the window's title bar: draggable on desktop, clear of a collapsed sidebar's controls.
@@ -490,9 +674,11 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             <IdeOutlinePanel
               environmentId={environmentId}
               cwd={cwd}
-              activeFilePath={activeFilePath}
+              activeFilePath={activeOutlinePath}
               onRevealLine={(line) => {
-                if (activeFilePath) openTab(ideFileTab(activeFilePath), false, line);
+                if (activeTab?.kind === "file" || activeTab?.kind === "external-file") {
+                  openTab(activeTab, false, line);
+                }
               }}
             />
           ) : (
@@ -597,6 +783,14 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             })}
           </div>
         </div>
+        <IdeBreadcrumbBar
+          activeTab={activeTab}
+          canGoBack={currentNav.index > 0}
+          canGoForward={currentNav.index >= 0 && currentNav.index < currentNav.entries.length - 1}
+          onGoBack={() => navigateHistory(-1)}
+          onGoForward={() => navigateHistory(1)}
+          onQuickOpen={() => setQuickOpenState({ open: true, initialQuery: "" })}
+        />
         <div className="min-h-0 flex-1">
           {activeTab ? (
             <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
@@ -614,6 +808,17 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
         ) : null}
         <IdeStatusBar activeTab={activeTab} lsp={lsp} />
       </div>
+      <IdeQuickOpenDialog
+        open={quickOpenState.open}
+        initialQuery={quickOpenState.initialQuery}
+        environmentId={environmentId}
+        cwd={cwd}
+        activeFilePath={activeOutlinePath}
+        openTabs={workspace.tabs}
+        onOpenChange={(open) => setQuickOpenState((current) => ({ ...current, open }))}
+        onOpenFile={(relativePath, line) => openTab(ideFileTab(relativePath), false, line)}
+        onGoToLine={handleGoToLine}
+      />
     </div>
   );
 }

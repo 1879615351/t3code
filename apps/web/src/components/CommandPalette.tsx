@@ -1814,6 +1814,43 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:ide-toggle-problems",
+    searchTerms: ["ide", "problems", "diagnostics", "errors", "warnings", "lsp"],
+    title: gt`IDE: Toggle Problems panel`,
+    icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const store = useIdeWorkspaceStore.getState();
+      if (store.mode !== "ide") store.setMode("ide");
+      store.toggleRailView("problems");
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:ide-toggle-outline",
+    searchTerms: ["ide", "outline", "symbols", "functions", "classes", "lsp"],
+    title: gt`IDE: Toggle Outline panel`,
+    icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const store = useIdeWorkspaceStore.getState();
+      if (store.mode !== "ide") store.setMode("ide");
+      store.toggleRailView("outline");
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:ide-toggle-inline-blame",
+    searchTerms: ["ide", "git", "blame", "annotations", "inline"],
+    title: gt`IDE: Toggle inline Git blame`,
+    icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      useIdeWorkspaceStore.getState().toggleInlineBlame();
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:open-file-picker",
     searchTerms: ["go to file", "open file", "file picker", "find file", "quick open"],
     title: gt`Go to file`,

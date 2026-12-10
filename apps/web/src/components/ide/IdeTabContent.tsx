@@ -88,6 +88,7 @@ export interface IdeTabContext {
   readonly onOpenLocation: (location: LspLocation) => void;
   readonly onShowReferences: (title: string, locations: ReadonlyArray<LspLocation>) => void;
   readonly onOpenCommitDiff: (relativePath: string, commitSha: string) => void;
+  readonly onOpenWorkingDiff: (relativePath: string, line?: number) => void;
 }
 
 function TabMessage(props: { readonly children: ReactNode; readonly tone?: "error" }) {
@@ -329,8 +330,11 @@ function IdeFileTab(props: {
   const handleBlameClick = useStableCallback((blame: IdeGitBlameLine) => {
     setSelectedBlame(blame);
   });
+  const handleGutterHunkClick = useStableCallback((lineNumber: number) => {
+    context.onOpenWorkingDiff(relativePath, lineNumber);
+  });
   const [gitExtensions] = useState(() => [
-    ideGitGutterExtension(),
+    ideGitGutterExtension(handleGutterHunkClick),
     ideGitBlameExtension(handleBlameClick),
   ]);
 

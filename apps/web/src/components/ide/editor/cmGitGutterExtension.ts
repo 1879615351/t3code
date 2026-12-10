@@ -116,6 +116,7 @@ const gitGutterTheme = EditorView.baseTheme({
     width: "3px",
     height: "100%",
     borderRadius: "1px",
+    cursor: "pointer",
   },
   ".cm-ide-git-gutter-added": {
     backgroundColor: "rgb(34 197 94 / 0.8)",
@@ -134,12 +135,29 @@ export function updateGitGutterHead(view: EditorView, headText: string | null): 
   view.dispatch({ effects: setGitGutterHeadEffect.of(headText) });
 }
 
-export function ideGitGutterExtension(): Extension {
+export function ideGitGutterExtension(onHunkClick?: (lineNumber: number) => void): Extension {
   return [
     gitGutterField,
     gutter({
       class: "cm-ide-git-gutter",
       markers: (view) => view.state.field(gitGutterField).markers,
+      ...(onHunkClick
+        ? {
+            domEventHandlers: {
+              mousedown(view, line) {
+                const markers = view.state.field(gitGutterField).markers;
+                let hasMarker = false;
+                markers.between(line.from, line.from, () => {
+                  hasMarker = true;
+                });
+                if (!hasMarker) return false;
+                const lineNum = view.state.doc.lineAt(line.from).number;
+                onHunkClick(lineNum);
+                return true;
+              },
+            },
+          }
+        : {}),
     }),
     gitGutterTheme,
   ];

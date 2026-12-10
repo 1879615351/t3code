@@ -11,6 +11,7 @@ import {
   type LspLocationsResult,
   type LspPosition,
   type LspRange,
+  type LspRenameResult,
   type LspServerKey,
   type LspServerStatus,
   type LspSignatureHelpResult,
@@ -357,6 +358,27 @@ export async function runLspCodeActions(input: {
       path: input.path,
       languageId: input.languageId,
       range: input.range,
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspRename(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly position: LspPosition;
+  readonly newName: string;
+}): Promise<LspRenameResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.rename, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      position: input.position,
+      newName: input.newName,
     },
   });
   return result._tag === "Success" ? result.value : null;

@@ -134,5 +134,9 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:lsp:code-actions",
       tag: WS_METHODS.lspCodeActions,
     }),
+    rename: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:rename",
+      tag: WS_METHODS.lspRename,
+    }),
   };
 }

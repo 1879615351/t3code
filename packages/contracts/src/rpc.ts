@@ -200,6 +200,8 @@ import {
   LspDocumentSymbolsResult,
   LspFormatDocumentInput,
   LspFormatDocumentResult,
+  LspRenameInput,
+  LspRenameResult,
   LspSignatureHelpResult,
   LspWorkspaceSymbolsInput,
   LspWorkspaceSymbolsResult,
@@ -665,6 +667,7 @@ export const WS_METHODS = {
   lspSignatureHelp: "lsp.signatureHelp",
   lspFormatDocument: "lsp.formatDocument",
   lspCodeActions: "lsp.codeActions",
+  lspRename: "lsp.rename",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2335,6 +2338,12 @@ const WsLspCodeActionsRpc = Rpc.make(WS_METHODS.lspCodeActions, {
   error: Schema.Union([LspError, EnvironmentAuthorizationError]),
 });
 
+const WsLspRenameRpc = Rpc.make(WS_METHODS.lspRename, {
+  payload: LspRenameInput,
+  success: LspRenameResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3173,6 +3182,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspSignatureHelpRpc,
   WsLspFormatDocumentRpc,
   WsLspCodeActionsRpc,
+  WsLspRenameRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

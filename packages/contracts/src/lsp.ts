@@ -320,6 +320,26 @@ export const LspCodeActionsResult = Schema.Struct({
 });
 export type LspCodeActionsResult = typeof LspCodeActionsResult.Type;
 
+export const LspRenameInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  position: LspPosition,
+  newName: TrimmedNonEmptyString,
+});
+export type LspRenameInput = typeof LspRenameInput.Type;
+
+export const LspFileTextEdits = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  edits: Schema.Array(LspTextEdit),
+});
+export type LspFileTextEdits = typeof LspFileTextEdits.Type;
+
+export const LspRenameResult = Schema.Struct({
+  fileEdits: Schema.Array(LspFileTextEdits),
+});
+export type LspRenameResult = typeof LspRenameResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

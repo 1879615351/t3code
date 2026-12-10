@@ -1,5 +1,12 @@
-import type { EnvironmentId, LspLocation, LspRange, LspServerKey } from "@t3tools/contracts";
-import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  LspCodeAction,
+  LspLocation,
+  LspPosition,
+  LspRange,
+  LspServerKey,
+} from "@t3tools/contracts";
+import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EditorView } from "@codemirror/view";
 import { T, useGT } from "gt-react";
@@ -26,6 +33,15 @@ import {
   setProjectFileQueryData,
 } from "~/components/files/projectFilesQueryState";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
@@ -34,6 +50,8 @@ import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type IdeDiffSide, type IdeTabSpec, useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 import { isMacPlatform } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { projectEnvironment } from "~/state/projects";
 import { reviewEnvironment } from "~/state/review";
 
 import {
@@ -48,7 +66,12 @@ import {
   updateGitBlameState,
 } from "./editor/cmGitBlameExtension";
 import { ideGitGutterExtension, updateGitGutterHead } from "./editor/cmGitGutterExtension";
-import { applyLspDiagnostics, applyLspTextEdits, ideLspExtension } from "./editor/cmLspExtension";
+import {
+  applyLspDiagnostics,
+  applyLspTextEdits,
+  applyLspTextEditsToString,
+  ideLspExtension,
+} from "./editor/cmLspExtension";
 import { ideSelectionActions, type IdeEditorSelection } from "./editor/selectionActions";
 import {
   addIdeSelectionToComposer,
@@ -70,6 +93,7 @@ import {
   runLspFormatDocument,
   runLspHover,
   runLspReferences,
+  runLspRename,
   runLspSignatureHelp,
   runLspSyncDocument,
 } from "./useIdeLsp";
@@ -308,6 +332,24 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
     }
     applyLspTextEdits(view, result.edits);
   });
+  const [quickFixMenu, setQuickFixMenu] = useState<{
+    readonly view: EditorView;
+    readonly actions: ReadonlyArray<LspCodeAction>;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
+  const [renamePrompt, setRenamePrompt] = useState<{
+    readonly view: EditorView;
+    readonly position: LspPosition;
+    readonly initialName: string;
+  } | null>(null);
+  const [editorContextMenu, setEditorContextMenu] = useState<{
+    readonly view: EditorView;
+    readonly position: LspPosition;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
+
   const handleCodeActions = useStableCallback(async (view: EditorView, range: LspRange) => {
     if (!lspLanguage) return;
     const result = await runLspCodeActions({
@@ -317,14 +359,107 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
       languageId: lspLanguage,
       range,
     });
-    const first = result?.actions[0];
-    if (!first) {
+    const actions = result?.actions ?? [];
+    if (actions.length === 0) {
       toastManager.add({ type: "info", title: gt`No quick fixes available` });
       return;
     }
-    applyLspTextEdits(view, first.edits);
-    toastManager.add({ type: "success", title: first.title });
+    if (actions.length === 1) {
+      const only = actions[0]!;
+      applyLspTextEdits(view, only.edits);
+      toastManager.add({ type: "success", title: only.title });
+      return;
+    }
+    const coords = view.coordsAtPos(view.state.selection.main.head);
+    setQuickFixMenu({
+      view,
+      actions,
+      x: coords ? Math.min(coords.left, window.innerWidth - 280) : 120,
+      y: coords ? Math.min(coords.bottom + 4, window.innerHeight - 240) : 120,
+    });
   });
+
+  const handleOpenRename = useStableCallback((view: EditorView, position: LspPosition) => {
+    const line = view.state.doc.line(
+      Math.max(1, Math.min(position.line + 1, view.state.doc.lines)),
+    );
+    const text = line.text;
+    let start = Math.min(position.character, text.length);
+    let end = start;
+    while (start > 0 && /[\w$]/u.test(text[start - 1] ?? "")) start -= 1;
+    while (end < text.length && /[\w$]/u.test(text[end] ?? "")) end += 1;
+    const word = text.slice(start, end);
+    setRenamePrompt({ view, position, initialName: word });
+  });
+
+  const handleApplyRename = useStableCallback(async (newName: string) => {
+    if (!renamePrompt || !lspLanguage) return;
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === renamePrompt.initialName) {
+      setRenamePrompt(null);
+      return;
+    }
+    const { view, position } = renamePrompt;
+    setRenamePrompt(null);
+    const result = await runLspRename({
+      environmentId: context.environmentId,
+      cwd: context.cwd,
+      path,
+      languageId: lspLanguage,
+      position,
+      newName: trimmed,
+    });
+    if (!result || result.fileEdits.length === 0) {
+      toastManager.add({ type: "info", title: gt`Symbol cannot be renamed here` });
+      return;
+    }
+    let updatedFiles = 0;
+    for (const fileEdit of result.fileEdits) {
+      if (fileEdit.path === path) {
+        applyLspTextEdits(view, fileEdit.edits);
+        updatedFiles += 1;
+        continue;
+      }
+      let source: string | null =
+        getProjectFileContents(context.environmentId, context.cwd, fileEdit.path) ?? null;
+      if (source === null) {
+        const readAtom = projectEnvironment.readFile({
+          environmentId: context.environmentId,
+          input: { cwd: context.cwd, relativePath: fileEdit.path, allowMissing: true },
+        });
+        const readRes = await appAtomRegistry.get(readAtom);
+        if (readRes._tag !== "Success" || !readRes.value.exists) continue;
+        source = readRes.value.contents;
+      }
+      const next = applyLspTextEditsToString(source, fileEdit.edits);
+      if (next === source) continue;
+      const writeRes = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+        environmentId: context.environmentId,
+        input: { cwd: context.cwd, relativePath: fileEdit.path, contents: next },
+      });
+      if (writeRes._tag === "Success") {
+        setProjectFileQueryData(context.environmentId, context.cwd, fileEdit.path, next);
+        updatedFiles += 1;
+      }
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Renamed symbol in ${{ count: updatedFiles }} file(s)`,
+    });
+  });
+
+  const handleContextMenu = useStableCallback(
+    (view: EditorView, position: LspPosition, clientX: number, clientY: number) => {
+      setQuickFixMenu(null);
+      setEditorContextMenu({
+        view,
+        position,
+        x: Math.min(clientX, window.innerWidth - 220),
+        y: Math.min(clientY, window.innerHeight - 240),
+      });
+    },
+  );
+
   const [extension] = useState(() =>
     ideLspExtension({
       enabled: isEnabled,
@@ -336,10 +471,72 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
       onSignatureHelp: handleSignatureHelp,
       onFormatDocument: handleFormatDocument,
       onCodeActions: handleCodeActions,
+      onRename: handleOpenRename,
+      onContextMenu: handleContextMenu,
     }),
   );
 
-  return { lspLanguage, serverKey, serverStatus, extension };
+  return {
+    lspLanguage,
+    serverKey,
+    serverStatus,
+    extension,
+    quickFixMenu,
+    setQuickFixMenu,
+    renamePrompt,
+    setRenamePrompt,
+    handleApplyRename,
+    editorContextMenu,
+    setEditorContextMenu,
+    handleDefinition,
+    handleReferences,
+    handleFormatDocument,
+    handleCodeActions,
+    handleOpenRename,
+  };
+}
+
+function IdeRenameSymbolDialog(props: {
+  readonly initialName: string;
+  readonly onCancel: () => void;
+  readonly onSubmit: (newName: string) => void;
+}) {
+  const gt = useGT();
+  const [value, setValue] = useState(props.initialName);
+  return (
+    <Dialog open onOpenChange={(open) => (!open ? props.onCancel() : undefined)}>
+      <DialogPopup className="max-w-sm">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            props.onSubmit(value);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              <T>Rename symbol</T>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <Input
+              autoFocus
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              placeholder={gt`New symbol name`}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={props.onCancel}>
+              <T>Cancel</T>
+            </Button>
+            <Button type="submit" disabled={value.trim().length === 0}>
+              <T>Rename</T>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
 }
 
 function IdeFileBlameSync(props: {
@@ -537,7 +734,13 @@ function IdeFileTab(props: {
           <T>Read-only</T>
         </ReadOnlyBanner>
       ) : null}
-      <div className="min-h-0 flex-1">
+      <div
+        className="min-h-0 flex-1"
+        onPointerDown={() => {
+          if (lsp.quickFixMenu) lsp.setQuickFixMenu(null);
+          if (lsp.editorContextMenu) lsp.setEditorContextMenu(null);
+        }}
+      >
         <CodeMirrorEditor
           cacheKey={`${workspaceKey}\u0000${tab.id}`}
           path={relativePath}
@@ -553,6 +756,164 @@ function IdeFileTab(props: {
           onViewChange={setEditorView}
         />
       </div>
+      {lsp.quickFixMenu ? (
+        <div
+          role="menu"
+          style={{ left: lsp.quickFixMenu.x, top: lsp.quickFixMenu.y }}
+          className="fixed z-50 max-h-60 min-w-56 overflow-y-auto rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-md"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <div className="px-2 py-1 text-3xs font-medium text-muted-foreground">
+            <T>Quick fixes</T>
+          </div>
+          {lsp.quickFixMenu.actions.map((action) => (
+            <button
+              key={`${action.kind ?? ""}:${action.title}`}
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                applyLspTextEdits(lsp.quickFixMenu!.view, action.edits);
+                toastManager.add({ type: "success", title: action.title });
+                lsp.setQuickFixMenu(null);
+              }}
+            >
+              <span className="truncate">{action.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {lsp.editorContextMenu ? (
+        <div
+          role="menu"
+          style={{ left: lsp.editorContextMenu.x, top: lsp.editorContextMenu.y }}
+          className="fixed z-50 min-w-48 rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-md"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {lsp.lspLanguage ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const pos = lsp.editorContextMenu!.position;
+                  lsp.setEditorContextMenu(null);
+                  void lsp.handleDefinition(pos);
+                }}
+              >
+                <span>
+                  <T>Go to definition</T>
+                </span>
+                <span className="font-mono text-3xs text-muted-foreground">F12</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const pos = lsp.editorContextMenu!.position;
+                  lsp.setEditorContextMenu(null);
+                  void lsp.handleReferences(pos);
+                }}
+              >
+                <span>
+                  <T>Find references</T>
+                </span>
+                <span className="font-mono text-3xs text-muted-foreground">Shift+F12</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const { view, position } = lsp.editorContextMenu!;
+                  lsp.setEditorContextMenu(null);
+                  lsp.handleOpenRename(view, position);
+                }}
+              >
+                <span>
+                  <T>Rename symbol</T>
+                </span>
+                <span className="font-mono text-3xs text-muted-foreground">F2</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const { view, position } = lsp.editorContextMenu!;
+                  lsp.setEditorContextMenu(null);
+                  void lsp.handleCodeActions(view, { start: position, end: position });
+                }}
+              >
+                <span>
+                  <T>Quick fix</T>
+                </span>
+                <span className="font-mono text-3xs text-muted-foreground">
+                  {isMacPlatform(navigator.platform) ? "⌘." : "Ctrl+."}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const { view } = lsp.editorContextMenu!;
+                  lsp.setEditorContextMenu(null);
+                  void lsp.handleFormatDocument(view);
+                }}
+              >
+                <span>
+                  <T>Format document</T>
+                </span>
+                <span className="font-mono text-3xs text-muted-foreground">Shift+Alt+F</span>
+              </button>
+            </>
+          ) : null}
+          {context.onAskInSideChat ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+              onClick={() => {
+                const { view, position } = lsp.editorContextMenu!;
+                lsp.setEditorContextMenu(null);
+                const sel = view.state.selection.main;
+                const startLine = view.state.doc.lineAt(sel.from).number;
+                const endLine = view.state.doc.lineAt(sel.to).number;
+                const lineNum = sel.empty ? position.line + 1 : startLine;
+                const text = sel.empty
+                  ? view.state.doc.line(Math.max(1, Math.min(lineNum, view.state.doc.lines))).text
+                  : view.state.sliceDoc(sel.from, sel.to);
+                context.onAskInSideChat?.(
+                  ideSelectionDraft(
+                    { path: relativePath },
+                    {
+                      startLine: sel.empty ? lineNum : startLine,
+                      endLine: sel.empty ? lineNum : endLine,
+                      text,
+                    },
+                  ),
+                );
+              }}
+            >
+              <span>
+                <T>Ask Agent</T>
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {lsp.renamePrompt ? (
+        <IdeRenameSymbolDialog
+          initialName={lsp.renamePrompt.initialName}
+          onCancel={() => lsp.setRenamePrompt(null)}
+          onSubmit={(nextName) => {
+            void lsp.handleApplyRename(nextName);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

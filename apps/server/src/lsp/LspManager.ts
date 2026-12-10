@@ -12,6 +12,7 @@ import {
   type LspDocumentSymbolsResult,
   type LspEnsureServerInput,
   LspError,
+  type LspFileTextEdits,
   type LspFormatDocumentInput,
   type LspFormatDocumentResult,
   type LspHoverResult,
@@ -21,6 +22,8 @@ import {
   type LspListEnvironmentsResult,
   type LspLocationsResult,
   type LspPositionRequestInput,
+  type LspRenameInput,
+  type LspRenameResult,
   type LspRestartServerInput,
   type LspServerKey,
   type LspServerStatus,
@@ -136,6 +139,7 @@ export class LspManager extends Context.Service<
     readonly codeActions: (
       input: LspCodeActionsInput,
     ) => Effect.Effect<LspCodeActionsResult, LspError>;
+    readonly rename: (input: LspRenameInput) => Effect.Effect<LspRenameResult, LspError>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1056,6 +1060,60 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const rename: LspManager["Service"]["rename"] = Effect.fn("LspManager.rename")(function* (input) {
+    const { canonicalCwd, client } = yield* requireReadyClient(
+      "lsp.rename",
+      input.cwd,
+      input.languageId,
+    );
+    if (client === null) return { fileEdits: [] };
+    const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+    const raw = yield* client
+      .request(
+        "textDocument/rename",
+        {
+          textDocument: { uri },
+          position: input.position,
+          newName: input.newName,
+        },
+        8_000,
+      )
+      .pipe(Effect.orElseSucceed(() => null));
+    if (!raw || typeof raw !== "object") return { fileEdits: [] };
+    const editObj = raw as Record<string, unknown>;
+    const byPath = new Map<string, LspTextEdit[]>();
+    const pushUriEdits = (targetUri: string, rawEdits: unknown) => {
+      const absPath = fileUriToPath(targetUri);
+      if (!absPath) return;
+      const mapped = mapHostPath(canonicalCwd, absPath);
+      if (mapped.external) return;
+      const edits = normalizeTextEdits(rawEdits);
+      if (edits.length === 0) return;
+      const existing = byPath.get(mapped.path) ?? [];
+      existing.push(...edits);
+      byPath.set(mapped.path, existing);
+    };
+    const changes = editObj.changes as Record<string, unknown> | undefined;
+    if (changes && typeof changes === "object") {
+      for (const [targetUri, rawEdits] of Object.entries(changes)) {
+        pushUriEdits(targetUri, rawEdits);
+      }
+    } else if (Array.isArray(editObj.documentChanges)) {
+      for (const change of editObj.documentChanges) {
+        if (!change || typeof change !== "object") continue;
+        const td = (change as { textDocument?: { uri?: unknown } }).textDocument;
+        if (typeof td?.uri === "string") {
+          pushUriEdits(td.uri, (change as { edits?: unknown }).edits);
+        }
+      }
+    }
+    const fileEdits: LspFileTextEdits[] = [];
+    for (const [relPath, edits] of byPath.entries()) {
+      fileEdits.push({ path: relPath, edits });
+    }
+    return { fileEdits };
+  });
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1108,6 +1166,7 @@ const make = Effect.gen(function* () {
     signatureHelp,
     formatDocument,
     codeActions,
+    rename,
     diagnostics,
     subscribeEvents,
   });

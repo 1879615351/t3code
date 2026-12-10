@@ -4390,6 +4390,7 @@ export const layerWsRpc = (
         [WS_METHODS.lspSignatureHelp]: (input) => lsp.signatureHelp(input),
         [WS_METHODS.lspFormatDocument]: (input) => lsp.formatDocument(input),
         [WS_METHODS.lspCodeActions]: (input) => lsp.codeActions(input),
+        [WS_METHODS.lspRename]: (input) => lsp.rename(input),
         [WS_METHODS.lspDiagnostics]: (input) => lsp.diagnostics(input),
         [WS_METHODS.lspSubscribeEvents]: (input) => lsp.subscribeEvents(input),
         [WS_METHODS.remoteWorkspaceRegisterTarget]: (input) =>

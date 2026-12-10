@@ -273,6 +273,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.lspSignatureHelp]: "lsp",
   [WS_METHODS.lspFormatDocument]: "lsp",
   [WS_METHODS.lspCodeActions]: "lsp",
+  [WS_METHODS.lspRename]: "lsp",
   [WS_METHODS.lspDiagnostics]: "lsp",
   [WS_METHODS.lspSubscribeEvents]: "lsp",
   [WS_METHODS.remoteWorkspaceRegisterTarget]: "remoteWorkspace",

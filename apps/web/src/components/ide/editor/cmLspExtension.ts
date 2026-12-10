@@ -88,6 +88,38 @@ export function applyLspTextEdits(view: EditorView, edits: ReadonlyArray<LspText
   return true;
 }
 
+export function applyLspTextEditsToString(
+  source: string,
+  edits: ReadonlyArray<LspTextEdit>,
+): string {
+  if (edits.length === 0) return source;
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < source.length; i += 1) {
+    if (source.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  }
+  const offsetFor = (pos: LspPosition): number => {
+    const lineIdx = Math.max(0, Math.min(pos.line, lineStarts.length - 1));
+    const lineStart = lineStarts[lineIdx] ?? 0;
+    const nextStart =
+      lineIdx + 1 < lineStarts.length
+        ? (lineStarts[lineIdx + 1] ?? source.length) - 1
+        : source.length;
+    return Math.min(nextStart, lineStart + Math.max(0, pos.character));
+  };
+  const sorted = edits
+    .map((edit) => {
+      const from = offsetFor(edit.range.start);
+      const to = Math.max(from, offsetFor(edit.range.end));
+      return { from, to, insert: edit.newText };
+    })
+    .toSorted((a, b) => b.from - a.from || b.to - a.to);
+  let out = source;
+  for (const edit of sorted) {
+    out = out.slice(0, edit.from) + edit.insert + out.slice(edit.to);
+  }
+  return out;
+}
+
 export interface IdeLspExtensionOptions {
   readonly enabled: () => boolean;
   readonly onSyncDocument: (
@@ -102,6 +134,13 @@ export interface IdeLspExtensionOptions {
   readonly onSignatureHelp?: (position: LspPosition) => Promise<LspSignatureHelpResult | null>;
   readonly onFormatDocument?: (view: EditorView) => Promise<void>;
   readonly onCodeActions?: (view: EditorView, range: LspRange) => Promise<void>;
+  readonly onRename?: (view: EditorView, position: LspPosition) => void;
+  readonly onContextMenu?: (
+    view: EditorView,
+    position: LspPosition,
+    clientX: number,
+    clientY: number,
+  ) => void;
 }
 
 const CHANGE_DEBOUNCE_MS = 150;
@@ -322,6 +361,16 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
       },
     },
     {
+      key: "F2",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled() || !options.onRename) return false;
+        const pos = lspPositionAt(view.state.doc, view.state.selection.main.head);
+        options.onRename(view, pos);
+        return true;
+      },
+    },
+    {
       key: "Shift-Alt-f",
       preventDefault: true,
       run: (view) => {
@@ -372,6 +421,15 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
       event.preventDefault();
       const pos = lspPositionAt(view.state.doc, offset);
       void options.onDefinition(pos);
+      return true;
+    },
+    contextmenu(event, view) {
+      if (!options.onContextMenu) return false;
+      const offset = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      const head = offset ?? view.state.selection.main.head;
+      const pos = lspPositionAt(view.state.doc, head);
+      event.preventDefault();
+      options.onContextMenu(view, pos, event.clientX, event.clientY);
       return true;
     },
   });

@@ -762,20 +762,49 @@ export function AddEnvironmentDialog({
             </div>
           ) : null}
         </div>
+        {isAddingSavedBackend ? (
+          <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
+            <span className="min-w-0 flex-1">
+              <T>
+                Connecting over SSH and preparing the remote t3 server (uploading or downloading
+                runtime on first connect)…
+              </T>
+            </span>
+          </div>
+        ) : null}
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
             <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
           </Alert>
         ) : null}
-        <Button
-          variant="outline"
-          className="w-full"
-          disabled={isAddingSavedBackend}
-          onClick={() => void handleAddSavedBackend()}
-        >
-          <PlusIcon className="size-3.5" />
-          {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            className="flex-1"
+            disabled={isAddingSavedBackend}
+            onClick={() => void handleAddSavedBackend()}
+          >
+            <PlusIcon className="size-3.5" />
+            {isAddingSavedBackend
+              ? gt`Connecting…`
+              : routeTarget
+                ? gt`Add route`
+                : gt`Add environment`}
+          </Button>
+          {isAddingSavedBackend ? (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                savedBackendSessionRef.current += 1;
+                setIsAddingSavedBackend(false);
+                onErrorChange(null);
+              }}
+            >
+              <T>Cancel</T>
+            </Button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

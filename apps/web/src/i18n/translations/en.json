@@ -15906,6 +15906,7 @@
   "c4cf2399bd14bf11": "Upload local archive",
   "00570e9c19258bf5": "Custom mirror URL (optional)",
   "09c0b1d8854bf0b3": "Local runtime archive (.tar.gz)",
+  "fdf3d4744cecfa90": "Connecting over SSH and preparing the remote t3 server (uploading or downloading runtime on first connect)…",
   "c062521c475d6cf9": "Add environment",
   "1b623443ebf74d30": "Provider",
   "f52bb55b43d2db0c": "Identity",

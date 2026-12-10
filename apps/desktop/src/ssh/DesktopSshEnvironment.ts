@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import type {
   DesktopDiscoveredSshHost,
   DesktopSshEnvironmentBootstrap,
@@ -85,6 +87,28 @@ export interface DesktopSshEnvironmentLayerOptions {
 
 const REMOTE_UPLOAD_ARCHIVE_PATH_ENV = "T3CODE_REMOTE_UPLOAD_ARCHIVE_PATH";
 const REMOTE_UPLOAD_ARCHIVE_DIR_ENV = "T3CODE_REMOTE_UPLOAD_ARCHIVE_DIR";
+
+const discoverBundledUploadArchiveDir = Effect.fn("desktop.ssh.discoverBundledUploadArchiveDir")(
+  function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const candidates: string[] = [];
+    const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
+    if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
+      candidates.push(path.join(resourcesPath, "server-archives"));
+    }
+    const moduleDir = path.dirname(NodeURL.fileURLToPath(import.meta.url));
+    candidates.push(
+      path.resolve(moduleDir, "..", "prod-resources", "server-archives"),
+      path.resolve(moduleDir, "..", "..", "prod-resources", "server-archives"),
+    );
+    for (const dir of candidates) {
+      const exists = yield* fileSystem.exists(dir).pipe(Effect.orElseSucceed(() => false));
+      if (exists) return dir;
+    }
+    return undefined;
+  },
+);
 
 export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
@@ -241,13 +265,26 @@ export const make = Effect.gen(function* () {
 export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
   Layer.effect(DesktopSshEnvironment, make).pipe(
     Layer.provide(
-      SshTunnel.SshEnvironmentManager.layer({
-        ...(options.resolveCliRunner === undefined
-          ? {}
-          : { resolveCliRunner: options.resolveCliRunner }),
-        ...(options.resolveLauncherId === undefined
-          ? {}
-          : { resolveLauncherId: options.resolveLauncherId }),
-      }),
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const bundledArchiveDir = yield* discoverBundledUploadArchiveDir();
+          const resolveCliRunner =
+            options.resolveCliRunner === undefined
+              ? undefined
+              : Effect.map(options.resolveCliRunner, (runner) =>
+                  runner.nodeScriptPath || runner.uploadArchivePath || runner.uploadArchiveDir
+                    ? runner
+                    : bundledArchiveDir !== undefined
+                      ? { ...runner, uploadArchiveDir: bundledArchiveDir }
+                      : runner,
+                );
+          return SshTunnel.SshEnvironmentManager.layer({
+            ...(resolveCliRunner === undefined ? {} : { resolveCliRunner }),
+            ...(options.resolveLauncherId === undefined
+              ? {}
+              : { resolveLauncherId: options.resolveLauncherId }),
+          });
+        }),
+      ),
     ),
   );

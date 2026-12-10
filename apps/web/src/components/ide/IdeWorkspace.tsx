@@ -65,7 +65,7 @@ import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
-import { ideFixDiagnosticsDraft, remoteWorkspaceAgentHint } from "./ideAgentActions";
+import { ideFixDiagnosticsDraft } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
 import { IdeGitPanel } from "./IdeGitPanel";
 import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
@@ -305,7 +305,6 @@ function IdeEnvironmentStatusPill(props: {
       const opened = await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));
       if (opened) {
         const draftStore = useComposerDraftStore.getState();
-        const hint = remoteWorkspaceAgentHint(label, props.cwd);
         const inlineQuotes = previousComments.map((comment) => {
           const codeBlock = comment.diff.trim();
           const header = `\`${comment.filePath}\` (${comment.rangeLabel}):`;
@@ -316,10 +315,10 @@ function IdeEnvironmentStatusPill(props: {
         const cleanedPreviousPrompt = previousPrompt
           .replace(/\[review_comment\s+[^\]]+\]/gu, "")
           .trim();
-        const parts = [hint, ...inlineQuotes, cleanedPreviousPrompt].filter(
-          (part) => part.length > 0,
-        );
-        draftStore.setPrompt(opened.draftId, `${parts.join("\n\n")}\n\n`);
+        const parts = [...inlineQuotes, cleanedPreviousPrompt].filter((part) => part.length > 0);
+        if (parts.length > 0) {
+          draftStore.setPrompt(opened.draftId, `${parts.join("\n\n")}\n\n`);
+        }
       }
     } else {
       await navigate({ to: "/" });

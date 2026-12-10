@@ -11,16 +11,6 @@ import {
 
 import type { IdeEditorSelection } from "./editor/selectionActions";
 
-export function remoteWorkspaceAgentHint(label: string, cwd: string): string {
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt sent to the agent stays in English
-  return `[Remote SSH workspace: ${label} at \`${cwd}\`. Use MCP tools \`remote_read_file\`, \`remote_write_file\`, \`remote_list_files\`, \`remote_exec\`, and \`remote_code_intel\` instead of local file/shell tools.]`;
-}
-
-function activeRemoteBridgePrefix(): string {
-  const bridge = useIdeWorkspaceStore.getState().remoteBridgeOverride;
-  return bridge ? `${remoteWorkspaceAgentHint(bridge.label, bridge.cwd)}\n\n` : "";
-}
-
 export interface IdeSelectionSource {
   /** The path the agent should read: workspace-relative, or absolute for a host file. */
   readonly path: string;
@@ -42,7 +32,7 @@ function locationLabel(source: IdeSelectionSource, selection: IdeEditorSelection
 
 /** A side chat draft quoting the selection; the user adds their question below it. */
 export function ideSelectionDraft(source: IdeSelectionSource, selection: IdeEditorSelection) {
-  return `${activeRemoteBridgePrefix()}${locationLabel(source, selection)}:\n${formatReviewCommentFence(
+  return `${locationLabel(source, selection)}:\n${formatReviewCommentFence(
     inferReviewCommentFenceLanguage(source.path),
     selection.text,
   )}\n\n`;
@@ -59,18 +49,13 @@ export function addIdeSelectionToComposer(input: {
   const { source, selection } = input;
   const bridge = useIdeWorkspaceStore.getState().remoteBridgeOverride;
   if (bridge) {
-    // When chatting with a local agent about a remote SSH file, inline the code fence + remote
-    // workspace MCP hint directly into the prompt so the local agent sees the exact lines and knows
-    // to use remote_* MCP tools instead of searching its local cwd.
     const store = useComposerDraftStore.getState();
     const existing = store.getComposerDraft(input.target)?.prompt ?? "";
-    const hint = remoteWorkspaceAgentHint(bridge.label, bridge.cwd);
     const quote = `${locationLabel(source, selection)}:\n${formatReviewCommentFence(
       inferReviewCommentFenceLanguage(source.path),
       selection.text,
     )}${input.instruction.trim() ? `\n\n${input.instruction.trim()}` : ""}`;
-    const prefix = existing.includes("[Remote SSH workspace:") ? "" : `${hint}\n\n`;
-    const nextPrompt = existing ? `${prefix}${existing}\n\n${quote}\n\n` : `${prefix}${quote}\n\n`;
+    const nextPrompt = existing ? `${existing}\n\n${quote}\n\n` : `${quote}\n\n`;
     store.setPrompt(input.target, nextPrompt);
     return;
   }

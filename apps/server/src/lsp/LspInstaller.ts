@@ -189,7 +189,10 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
   const resolveBuiltinBasedpyrightCandidates = (): ReadonlyArray<string> => {
     const candidates: string[] = [];
     const execDir = path.dirname(process.execPath);
-    candidates.push(path.join(execDir, "bundled-lsp", "basedpyright", "langserver.index.js"));
+    candidates.push(
+      path.join(execDir, "bundled-lsp", "basedpyright", "langserver.index.js"),
+      path.resolve(execDir, "..", "..", "bundled-lsp", "basedpyright", "langserver.index.js"),
+    );
     const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
     if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
       candidates.push(path.join(resourcesPath, "lsp", "basedpyright", "langserver.index.js"));
@@ -217,7 +220,10 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
         candidates.push(path.join(envDir, "clangd", "bin", exeName));
       }
       const execDir = path.dirname(process.execPath);
-      candidates.push(path.join(execDir, "bundled-lsp", "clangd", "bin", exeName));
+      candidates.push(
+        path.join(execDir, "bundled-lsp", "clangd", "bin", exeName),
+        path.resolve(execDir, "..", "..", "bundled-lsp", "clangd", "bin", exeName),
+      );
       const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
       if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
         candidates.push(path.join(resourcesPath, "lsp", "clangd", "bin", exeName));

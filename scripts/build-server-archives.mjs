@@ -98,6 +98,49 @@ for (const targetKey of targets) {
     ],
     { cwd: repoRoot, stdio: "inherit" },
   );
+
+  // Build standalone bundled-lsp archive once per matching host target so SSH server upgrades
+  // only re-upload the lightweight t3 binary when clangd/basedpyright have not changed.
+  if (targetKey === defaultTarget) {
+    const lspArchivePath = NodePath.join(outputDir, `t3-lsp-${targetKey}.tar.gz`);
+    const basedpyrightSrc = NodePath.join(
+      repoRoot,
+      "apps",
+      "server",
+      "node_modules",
+      "basedpyright",
+    );
+    const clangdSrc = NodePath.join(repoRoot, "apps", "server", "bundled-lsp", "clangd");
+    if (NodeFS.existsSync(basedpyrightSrc) || NodeFS.existsSync(clangdSrc)) {
+      const stageRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-lsp-archive-"));
+      try {
+        const bundleDir = NodePath.join(stageRoot, "bundled-lsp");
+        NodeFS.mkdirSync(bundleDir, { recursive: true });
+        if (NodeFS.existsSync(basedpyrightSrc)) {
+          NodeFS.cpSync(
+            NodeFS.realpathSync(basedpyrightSrc),
+            NodePath.join(bundleDir, "basedpyright"),
+            {
+              recursive: true,
+            },
+          );
+        }
+        if (NodeFS.existsSync(clangdSrc)) {
+          NodeFS.cpSync(clangdSrc, NodePath.join(bundleDir, "clangd"), { recursive: true });
+        }
+        console.log(
+          `[build-server-archives] Packing standalone LSP archive ${NodePath.basename(lspArchivePath)}...`,
+        );
+        NodeChildProcess.execFileSync(
+          "tar",
+          ["-czf", lspArchivePath, "-C", stageRoot, "bundled-lsp"],
+          { cwd: repoRoot, stdio: "inherit" },
+        );
+      } finally {
+        NodeFS.rmSync(stageRoot, { recursive: true, force: true });
+      }
+    }
+  }
 }
 
 console.log(`[build-server-archives] Ready in ${outputDir}`);

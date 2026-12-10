@@ -257,6 +257,7 @@ const RemoteUploadProbeResult = Schema.Struct({
   ready: Schema.Boolean,
   platformKey: Schema.NullOr(Schema.String),
   installedSha256: Schema.optional(Schema.NullOr(Schema.String)),
+  installedLspSha256: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -1246,13 +1247,51 @@ elif [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete"
       ;;
   esac
 fi
+T3_INSTALLED_LSP_SHA='null'
+T3_LSP_DIR="$HOME/.t3/runtime/bundled-lsp"
+if [ -d "$T3_LSP_DIR" ]; then
+  T3_RAW_LSP_SHA="$(cat "$T3_LSP_DIR/.lsp-sha256" 2>/dev/null || true)"
+  case "$T3_RAW_LSP_SHA" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+      T3_INSTALLED_LSP_SHA="\\"$T3_RAW_LSP_SHA\\""
+      ;;
+  esac
+fi
 case "$(uname -s) $(uname -m)" in
   "Darwin arm64") T3_PLATFORM_KEY='"darwin-arm64"' ;;
   "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY='"linux-arm64"' ;;
   "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY='"linux-x64"' ;;
   *) T3_PLATFORM_KEY='null' ;;
 esac
-printf '{"ready":%s,"platformKey":%s,"installedSha256":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA"
+printf '{"ready":%s,"platformKey":%s,"installedSha256":%s,"installedLspSha256":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA" "$T3_INSTALLED_LSP_SHA"
+`;
+
+const REMOTE_UPLOAD_LSP_INSTALL_SCRIPT = `set -eu
+T3_ARCHIVE=@@T3_ARCHIVE@@
+T3_EXPECTED=@@T3_EXPECTED_SHA256@@
+T3_LSP_DIR="$HOME/.t3/runtime/bundled-lsp"
+if [ -d "$T3_LSP_DIR" ] && [ "$(cat "$T3_LSP_DIR/.lsp-sha256" 2>/dev/null)" = "$T3_EXPECTED" ]; then
+  cat >/dev/null
+  exit 0
+fi
+mkdir -p "$HOME/.t3/runtime"
+T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/.lsp-staging-XXXXXX")"
+trap 'rm -rf "$T3_STAGING"' EXIT
+cat > "$T3_STAGING/$T3_ARCHIVE"
+if command -v sha256sum >/dev/null 2>&1; then
+  T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+else
+  T3_ACTUAL="$(shasum -a 256 < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+fi
+if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
+  printf 'Checksum mismatch for uploaded %s.\\n' "$T3_ARCHIVE" >&2
+  exit 1
+fi
+tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1
+rm -f "$T3_STAGING/$T3_ARCHIVE"
+printf '%s\\n' "$T3_EXPECTED" > "$T3_STAGING/.lsp-sha256"
+rm -rf "$T3_LSP_DIR"
+mv "$T3_STAGING" "$T3_LSP_DIR"
 `;
 
 const REMOTE_UPLOAD_INSTALL_SCRIPT = `set -eu
@@ -1572,60 +1611,119 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
       }
       return { uploaded: false };
     }
-    if (probe.ready && probe.installedSha256 === undefined) {
-      return { uploaded: false };
-    }
-    const archiveBytes = yield* fileSystem.readFile(localArchivePath).pipe(
-      Effect.mapError(
-        (cause) =>
-          new SshLaunchError({
-            message: `Could not read local remote runtime archive '${localArchivePath}'.`,
-            stdout: "",
-            cause,
-          }),
-      ),
-    );
     const digestService = yield* Digest.Digest;
-    const expectedSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, archiveBytes));
-    if (probe.ready && probe.installedSha256 === expectedSha256) {
-      return { uploaded: false };
-    }
-    const archiveName = pathService.basename(localArchivePath);
-    yield* Effect.logInfo(
-      probe.ready ? "ssh.remoteServer.upload.upgrade.start" : "ssh.remoteServer.upload.start",
-      {
-        ...sshTargetLogFields(target),
-        archiveVersion,
-        archiveName,
-        byteLength: archiveBytes.byteLength,
-        ...(probe.installedSha256 ? { previousSha256: probe.installedSha256 } : {}),
-        expectedSha256,
-      },
-    );
-    yield* runSshCommand(target, {
-      remoteCommandArgs: [
-        "sh",
-        "-c",
-        shellSingleQuote(
-          buildRemoteUploadInstallScript({
+    let uploadedAny = false;
+
+    if (!(probe.ready && probe.installedSha256 === undefined)) {
+      const archiveBytes = yield* fileSystem.readFile(localArchivePath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SshLaunchError({
+              message: `Could not read local remote runtime archive '${localArchivePath}'.`,
+              stdout: "",
+              cause,
+            }),
+        ),
+      );
+      const expectedSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, archiveBytes));
+      if (!probe.ready || probe.installedSha256 !== expectedSha256) {
+        const archiveName = pathService.basename(localArchivePath);
+        yield* Effect.logInfo(
+          probe.ready ? "ssh.remoteServer.upload.upgrade.start" : "ssh.remoteServer.upload.start",
+          {
+            ...sshTargetLogFields(target),
             archiveVersion,
             archiveName,
+            byteLength: archiveBytes.byteLength,
+            ...(probe.installedSha256 ? { previousSha256: probe.installedSha256 } : {}),
             expectedSha256,
-          }),
-        ),
-      ],
-      stdin: archiveBytes,
-      timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
-      ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-      ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-      ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    });
-    yield* Effect.logInfo("ssh.remoteServer.upload.succeeded", {
-      ...sshTargetLogFields(target),
-      archiveVersion,
-      archiveName,
-    });
-    return { uploaded: true };
+          },
+        );
+        yield* runSshCommand(target, {
+          remoteCommandArgs: [
+            "sh",
+            "-c",
+            shellSingleQuote(
+              buildRemoteUploadInstallScript({
+                archiveVersion,
+                archiveName,
+                expectedSha256,
+              }),
+            ),
+          ],
+          stdin: archiveBytes,
+          timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+          ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+          ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
+          ...(input?.interactiveAuth === undefined
+            ? {}
+            : { interactiveAuth: input.interactiveAuth }),
+        });
+        yield* Effect.logInfo("ssh.remoteServer.upload.succeeded", {
+          ...sshTargetLogFields(target),
+          archiveVersion,
+          archiveName,
+        });
+        uploadedAny = true;
+      }
+    }
+
+    // Upload standalone bundled-lsp archive (clangd + basedpyright) once per host, skipping
+    // on subsequent t3 upgrades when its SHA-256 already matches.
+    if (runner?.uploadArchiveDir?.trim() && probe.platformKey !== null) {
+      const lspArchivePath = pathService.join(
+        runner.uploadArchiveDir.trim(),
+        `t3-lsp-${probe.platformKey}.tar.gz`,
+      );
+      const lspExists = yield* fileSystem
+        .exists(lspArchivePath)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (lspExists) {
+        const lspBytes = yield* fileSystem.readFile(lspArchivePath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new SshLaunchError({
+                message: `Could not read local LSP archive '${lspArchivePath}'.`,
+                stdout: "",
+                cause,
+              }),
+          ),
+        );
+        const expectedLspSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, lspBytes));
+        if (probe.installedLspSha256 !== expectedLspSha256) {
+          const lspArchiveName = pathService.basename(lspArchivePath);
+          const lspInstallScript = stripTrailingNewlines(
+            applyScriptPlaceholders(REMOTE_UPLOAD_LSP_INSTALL_SCRIPT, {
+              T3_ARCHIVE: shellSingleQuote(lspArchiveName),
+              T3_EXPECTED_SHA256: shellSingleQuote(expectedLspSha256),
+            }),
+          );
+          yield* Effect.logInfo("ssh.remoteServer.uploadLsp.start", {
+            ...sshTargetLogFields(target),
+            lspArchiveName,
+            byteLength: lspBytes.byteLength,
+            expectedLspSha256,
+          });
+          yield* runSshCommand(target, {
+            remoteCommandArgs: ["sh", "-c", shellSingleQuote(lspInstallScript)],
+            stdin: lspBytes,
+            timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+            ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+            ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
+            ...(input?.interactiveAuth === undefined
+              ? {}
+              : { interactiveAuth: input.interactiveAuth }),
+          });
+          yield* Effect.logInfo("ssh.remoteServer.uploadLsp.succeeded", {
+            ...sshTargetLogFields(target),
+            lspArchiveName,
+          });
+          uploadedAny = true;
+        }
+      }
+    }
+
+    return { uploaded: uploadedAny };
   },
 );
 

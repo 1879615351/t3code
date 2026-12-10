@@ -138,5 +138,13 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:lsp:rename",
       tag: WS_METHODS.lspRename,
     }),
+    inlayHints: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:inlay-hints",
+      tag: WS_METHODS.lspInlayHints,
+    }),
+    gpuStats: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gpu-stats",
+      tag: WS_METHODS.serverGetGpuStats,
+    }),
   };
 }

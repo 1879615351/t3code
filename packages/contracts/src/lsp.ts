@@ -340,6 +340,43 @@ export const LspRenameResult = Schema.Struct({
 });
 export type LspRenameResult = typeof LspRenameResult.Type;
 
+export const LspInlayHint = Schema.Struct({
+  position: LspPosition,
+  label: TrimmedNonEmptyString,
+  kind: Schema.optional(Schema.Literals(["type", "parameter"])),
+});
+export type LspInlayHint = typeof LspInlayHint.Type;
+
+export const LspInlayHintsInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  range: LspRange,
+});
+export type LspInlayHintsInput = typeof LspInlayHintsInput.Type;
+
+export const LspInlayHintsResult = Schema.Struct({
+  hints: Schema.Array(LspInlayHint),
+});
+export type LspInlayHintsResult = typeof LspInlayHintsResult.Type;
+
+export const GpuDeviceMetrics = Schema.Struct({
+  index: NonNegativeInt,
+  name: TrimmedNonEmptyString,
+  memoryUsedMiB: Schema.Number,
+  memoryTotalMiB: Schema.Number,
+  utilizationPercent: Schema.Number,
+  temperatureC: Schema.Number,
+  powerDrawW: Schema.optional(Schema.Number),
+});
+export type GpuDeviceMetrics = typeof GpuDeviceMetrics.Type;
+
+export const GpuStatsResult = Schema.Struct({
+  available: Schema.Boolean,
+  gpus: Schema.Array(GpuDeviceMetrics),
+});
+export type GpuStatsResult = typeof GpuStatsResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

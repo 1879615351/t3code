@@ -1,4 +1,6 @@
 import {
+  type GpuDeviceMetrics,
+  type GpuStatsResult,
   type LspCodeAction,
   type LspCodeActionsInput,
   type LspCodeActionsResult,
@@ -16,6 +18,9 @@ import {
   type LspFormatDocumentInput,
   type LspFormatDocumentResult,
   type LspHoverResult,
+  type LspInlayHint,
+  type LspInlayHintsInput,
+  type LspInlayHintsResult,
   type LspInstallServerInput,
   type LspLanguageId,
   type LspListEnvironmentsInput,
@@ -52,7 +57,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
@@ -140,6 +145,10 @@ export class LspManager extends Context.Service<
       input: LspCodeActionsInput,
     ) => Effect.Effect<LspCodeActionsResult, LspError>;
     readonly rename: (input: LspRenameInput) => Effect.Effect<LspRenameResult, LspError>;
+    readonly inlayHints: (
+      input: LspInlayHintsInput,
+    ) => Effect.Effect<LspInlayHintsResult, LspError>;
+    readonly getGpuStats: Effect.Effect<GpuStatsResult>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1114,6 +1123,107 @@ const make = Effect.gen(function* () {
     return { fileEdits };
   });
 
+  const inlayHints: LspManager["Service"]["inlayHints"] = Effect.fn("LspManager.inlayHints")(
+    function* (input) {
+      const { canonicalCwd, client } = yield* requireReadyClient(
+        "lsp.inlayHints",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return { hints: [] };
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      const raw = yield* client
+        .request("textDocument/inlayHint", { textDocument: { uri }, range: input.range }, 4_000)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!Array.isArray(raw)) return { hints: [] };
+      const hints: LspInlayHint[] = [];
+      for (const entry of raw.slice(0, 200)) {
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry as Record<string, unknown>;
+        const pos = rec.position as Record<string, unknown> | undefined;
+        if (typeof pos?.line !== "number" || typeof pos?.character !== "number") continue;
+        const rawLabel = rec.label;
+        const label = (
+          typeof rawLabel === "string"
+            ? rawLabel
+            : Array.isArray(rawLabel)
+              ? rawLabel
+                  .map((part) =>
+                    part &&
+                    typeof part === "object" &&
+                    typeof (part as { value?: unknown }).value === "string"
+                      ? (part as { value: string }).value
+                      : "",
+                  )
+                  .join("")
+              : ""
+        ).trim();
+        if (!label) continue;
+        const kind = rec.kind === 1 ? "type" : rec.kind === 2 ? "parameter" : undefined;
+        hints.push({
+          position: {
+            line: Math.max(0, Math.floor(pos.line)),
+            character: Math.max(0, Math.floor(pos.character)),
+          },
+          label,
+          ...(kind ? { kind } : {}),
+        });
+      }
+      return { hints };
+    },
+  );
+
+  const getGpuStats: LspManager["Service"]["getGpuStats"] = Effect.gen(function* () {
+    const out = yield* spawner
+      .string(
+        ChildProcess.make("nvidia-smi", [
+          "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
+          "--format=csv,noheader,nounits",
+        ]),
+      )
+      .pipe(
+        Effect.timeoutOption(Duration.seconds(3)),
+        Effect.map((opt) => (opt._tag === "Some" ? opt.value : null)),
+        Effect.orElseSucceed(() => null),
+      );
+    if (!out) return { available: false, gpus: [] };
+    const gpus: GpuDeviceMetrics[] = [];
+    for (const line of out.split(/\r?\n/u)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split(",").map((p) => p.trim());
+      if (parts.length < 6) continue;
+      const index = Number.parseInt(parts[0] ?? "", 10);
+      const name = parts[1] ?? "";
+      const memoryUsedMiB = Number.parseFloat(parts[2] ?? "");
+      const memoryTotalMiB = Number.parseFloat(parts[3] ?? "");
+      const utilizationPercent = Number.parseFloat(parts[4] ?? "");
+      const temperatureC = Number.parseFloat(parts[5] ?? "");
+      const powerDrawW = parts[6] !== undefined ? Number.parseFloat(parts[6]) : Number.NaN;
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        !name ||
+        !Number.isFinite(memoryUsedMiB) ||
+        !Number.isFinite(memoryTotalMiB) ||
+        !Number.isFinite(utilizationPercent) ||
+        !Number.isFinite(temperatureC)
+      ) {
+        continue;
+      }
+      gpus.push({
+        index,
+        name,
+        memoryUsedMiB,
+        memoryTotalMiB,
+        utilizationPercent,
+        temperatureC,
+        ...(Number.isFinite(powerDrawW) ? { powerDrawW } : {}),
+      });
+    }
+    return { available: gpus.length > 0, gpus };
+  });
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1167,6 +1277,8 @@ const make = Effect.gen(function* () {
     formatDocument,
     codeActions,
     rename,
+    inlayHints,
+    getGpuStats,
     diagnostics,
     subscribeEvents,
   });

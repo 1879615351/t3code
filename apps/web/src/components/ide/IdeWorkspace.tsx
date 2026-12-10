@@ -65,6 +65,7 @@ import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
 import { ideFixDiagnosticsDraft } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
 import { IdeGitPanel } from "./IdeGitPanel";
+import { IdeGpuMonitorPopover } from "./IdeGpuMonitorPopover";
 import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
 import { IdeOutlinePanel } from "./IdeOutlinePanel";
 import { pathBaseName, shortRef } from "./idePaths";
@@ -329,6 +330,7 @@ function IdeStatusBar(props: {
   const gt = useGT();
   const cursor = useIdeCursor();
   const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
+  const showInlayHints = useIdeWorkspaceStore((state) => state.showInlayHints);
   const formatOnSave = useIdeWorkspaceStore((state) => state.formatOnSave);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const sshTarget =
@@ -344,6 +346,7 @@ function IdeStatusBar(props: {
     <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
       <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
       {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
+      <IdeGpuMonitorPopover environmentId={props.environmentId} />
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"
@@ -379,18 +382,32 @@ function IdeStatusBar(props: {
         {props.activeTab?.kind === "file" ? (
           <>
             {activeLspLanguage ? (
-              <button
-                type="button"
-                className={cn(
-                  "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
-                  formatOnSave && "text-foreground",
-                )}
-                aria-label={formatOnSave ? gt`Disable format on save` : gt`Enable format on save`}
-                aria-pressed={formatOnSave}
-                onClick={() => useIdeWorkspaceStore.getState().toggleFormatOnSave()}
-              >
-                <span>{formatOnSave ? gt`Fmt: On` : gt`Fmt: Off`}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={cn(
+                    "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+                    showInlayHints && "text-foreground",
+                  )}
+                  aria-label={showInlayHints ? gt`Hide LSP inlay hints` : gt`Show LSP inlay hints`}
+                  aria-pressed={showInlayHints}
+                  onClick={() => useIdeWorkspaceStore.getState().toggleInlayHints()}
+                >
+                  <span>{showInlayHints ? gt`Hints: On` : gt`Hints: Off`}</span>
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+                    formatOnSave && "text-foreground",
+                  )}
+                  aria-label={formatOnSave ? gt`Disable format on save` : gt`Enable format on save`}
+                  aria-pressed={formatOnSave}
+                  onClick={() => useIdeWorkspaceStore.getState().toggleFormatOnSave()}
+                >
+                  <span>{formatOnSave ? gt`Fmt: On` : gt`Fmt: Off`}</span>
+                </button>
+              </>
             ) : null}
             <button
               type="button"

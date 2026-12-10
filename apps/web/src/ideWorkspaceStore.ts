@@ -55,6 +55,7 @@ interface IdeWorkspaceStore {
   readonly diffLayout: IdeDiffLayout;
   readonly diffIgnoreWhitespace: boolean;
   readonly showInlineBlame: boolean;
+  readonly showInlayHints: boolean;
   readonly formatOnSave: boolean;
   readonly splitRatio: number;
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
@@ -67,6 +68,7 @@ interface IdeWorkspaceStore {
   readonly setDiffLayout: (layout: IdeDiffLayout) => void;
   readonly setDiffIgnoreWhitespace: (ignore: boolean) => void;
   readonly toggleInlineBlame: () => void;
+  readonly toggleInlayHints: () => void;
   readonly toggleFormatOnSave: () => void;
   readonly openTab: (
     workspaceKey: string,
@@ -185,6 +187,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       diffLayout: "split",
       diffIgnoreWhitespace: false,
       showInlineBlame: true,
+      showInlayHints: true,
       formatOnSave: false,
       splitRatio: 0.5,
       byWorkspace: {},
@@ -197,6 +200,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       setDiffLayout: (diffLayout) => set({ diffLayout }),
       setDiffIgnoreWhitespace: (diffIgnoreWhitespace) => set({ diffIgnoreWhitespace }),
       toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
+      toggleInlayHints: () => set((state) => ({ showInlayHints: !state.showInlayHints })),
       toggleFormatOnSave: () => set((state) => ({ formatOnSave: !state.formatOnSave })),
       openTab: (workspaceKey, spec, options = {}) =>
         set((state) => {
@@ -324,6 +328,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        showInlayHints,
         formatOnSave,
         splitRatio,
         byWorkspace,
@@ -333,6 +338,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        showInlayHints,
         formatOnSave,
         splitRatio,
         byWorkspace,

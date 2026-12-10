@@ -71,6 +71,7 @@ import {
   applyLspTextEdits,
   applyLspTextEditsToString,
   ideLspExtension,
+  updateLspInlayHints,
 } from "./editor/cmLspExtension";
 import { ideSelectionActions, type IdeEditorSelection } from "./editor/selectionActions";
 import {
@@ -92,6 +93,7 @@ import {
   runLspDefinition,
   runLspFormatDocument,
   runLspHover,
+  runLspInlayHints,
   runLspReferences,
   runLspRename,
   runLspSignatureHelp,
@@ -569,6 +571,7 @@ function IdeFileTab(props: {
   const { environmentId, cwd, workspaceKey } = context;
   const relativePath = tab.relativePath;
   const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
+  const showInlayHints = useIdeWorkspaceStore((state) => state.showInlayHints);
   const [editorView, setEditorView] = useState<EditorView | null>(null);
   const [selectedBlame, setSelectedBlame] = useState<IdeGitBlameLine | null>(null);
   const file = useIdeFile(environmentId, cwd, relativePath, context.workspaceRevision);
@@ -609,6 +612,46 @@ function IdeFileTab(props: {
     if (!editorView || showInlineBlame) return;
     updateGitBlameState(editorView, false, null);
   }, [editorView, showInlineBlame]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches LSP inlay hints for the open file and pushes them into CodeMirror decorations
+  useEffect(() => {
+    if (!editorView) return;
+    if (!showInlayHints || !lsp.lspLanguage || lsp.serverStatus?.phase !== "ready") {
+      updateLspInlayHints(editorView, []);
+      return;
+    }
+    let cancelled = false;
+    const lang = lsp.lspLanguage;
+    const endLine = Math.max(0, (file.contents ? file.contents.split("\n").length : 1) - 1);
+    const timer = window.setTimeout(() => {
+      void runLspInlayHints({
+        environmentId,
+        cwd,
+        path: relativePath,
+        languageId: lang,
+        range: {
+          start: { line: 0, character: 0 },
+          end: { line: endLine, character: 0 },
+        },
+      }).then((result) => {
+        if (cancelled) return;
+        updateLspInlayHints(editorView, result?.hints ?? []);
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    editorView,
+    showInlayHints,
+    lsp.lspLanguage,
+    lsp.serverStatus?.phase,
+    environmentId,
+    cwd,
+    relativePath,
+    file.contents,
+  ]);
 
   const handleChange = (next: string) => {
     if (next === getProjectFileContents(environmentId, cwd, relativePath)) return;

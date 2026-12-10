@@ -1,11 +1,13 @@
 import {
   type EnvironmentId,
+  type GpuStatsResult,
   type LspCodeActionsResult,
   type LspCompletionResult,
   type LspDiagnosticsEntry,
   type LspDocumentSymbol,
   type LspFormatDocumentResult,
   type LspHoverResult,
+  type LspInlayHintsResult,
   type LspLanguageId,
   type LspListEnvironmentsResult,
   type LspLocationsResult,
@@ -380,6 +382,35 @@ export async function runLspRename(input: {
       position: input.position,
       newName: input.newName,
     },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspInlayHints(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly range: LspRange;
+}): Promise<LspInlayHintsResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.inlayHints, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      range: input.range,
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runServerGetGpuStats(
+  environmentId: EnvironmentId,
+): Promise<GpuStatsResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.gpuStats, {
+    environmentId,
+    input: {},
   });
   return result._tag === "Success" ? result.value : null;
 }

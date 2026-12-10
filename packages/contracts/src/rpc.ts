@@ -191,6 +191,7 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  GpuStatsResult,
   LspCodeActionsInput,
   LspCodeActionsResult,
   LspCompletionResult,
@@ -200,6 +201,8 @@ import {
   LspDocumentSymbolsResult,
   LspFormatDocumentInput,
   LspFormatDocumentResult,
+  LspInlayHintsInput,
+  LspInlayHintsResult,
   LspRenameInput,
   LspRenameResult,
   LspSignatureHelpResult,
@@ -668,6 +671,8 @@ export const WS_METHODS = {
   lspFormatDocument: "lsp.formatDocument",
   lspCodeActions: "lsp.codeActions",
   lspRename: "lsp.rename",
+  lspInlayHints: "lsp.inlayHints",
+  serverGetGpuStats: "server.getGpuStats",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2344,6 +2349,18 @@ const WsLspRenameRpc = Rpc.make(WS_METHODS.lspRename, {
   error: Schema.Union([LspError, EnvironmentAuthorizationError]),
 });
 
+const WsLspInlayHintsRpc = Rpc.make(WS_METHODS.lspInlayHints, {
+  payload: LspInlayHintsInput,
+  success: LspInlayHintsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetGpuStatsRpc = Rpc.make(WS_METHODS.serverGetGpuStats, {
+  payload: Schema.Struct({}),
+  success: GpuStatsResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3183,6 +3200,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspFormatDocumentRpc,
   WsLspCodeActionsRpc,
   WsLspRenameRpc,
+  WsLspInlayHintsRpc,
+  WsServerGetGpuStatsRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

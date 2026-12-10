@@ -2,6 +2,8 @@ import { autocompletion, type Completion, type CompletionContext } from "@codemi
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
   hoverTooltip,
   keymap,
@@ -9,11 +11,13 @@ import {
   type Tooltip,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import type {
   LspCompletionResult,
   LspDiagnostic,
   LspHoverResult,
+  LspInlayHint,
   LspPosition,
   LspRange,
   LspSignatureHelpResult,
@@ -54,6 +58,59 @@ function mapSeverity(severity: LspDiagnostic["severity"]): Diagnostic["severity"
     case "hint":
       return "hint";
   }
+}
+
+class InlayHintWidget extends WidgetType {
+  constructor(
+    private readonly label: string,
+    private readonly kind: "type" | "parameter" | undefined,
+  ) {
+    super();
+  }
+
+  override eq(other: InlayHintWidget): boolean {
+    return this.label === other.label && this.kind === other.kind;
+  }
+
+  override toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className =
+      "pointer-events-none mx-0.5 select-none rounded bg-muted/60 px-1 py-0 font-mono text-3xs text-muted-foreground/80";
+    span.textContent = this.label;
+    return span;
+  }
+}
+
+const setInlayHintsEffect = StateEffect.define<ReadonlyArray<LspInlayHint>>();
+
+const inlayHintsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = tr.docChanged ? value.map(tr.changes) : value;
+    for (const effect of tr.effects) {
+      if (effect.is(setInlayHintsEffect)) {
+        const doc = tr.state.doc;
+        const widgets = effect.value
+          .map((hint) => {
+            const lineNum = Math.max(1, Math.min(hint.position.line + 1, doc.lines));
+            const line = doc.line(lineNum);
+            const pos = Math.min(line.to, line.from + Math.max(0, hint.position.character));
+            return Decoration.widget({
+              widget: new InlayHintWidget(hint.label, hint.kind),
+              side: hint.kind === "parameter" ? -1 : 1,
+            }).range(pos);
+          })
+          .toSorted((a, b) => a.from - b.from);
+        next = Decoration.set(widgets, true);
+      }
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export function updateLspInlayHints(view: EditorView, hints: ReadonlyArray<LspInlayHint>): void {
+  view.dispatch({ effects: setInlayHintsEffect.of(hints) });
 }
 
 export function applyLspDiagnostics(
@@ -463,6 +520,7 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
 
   return [
     lintGutter(),
+    inlayHintsField,
     syncPlugin,
     hover,
     signatureTooltipField,

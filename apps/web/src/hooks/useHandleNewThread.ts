@@ -182,25 +182,52 @@ export function createNewThreadHandler(router: AnyRouter) {
       project,
     );
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
+    const targetProviders = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];
     const fallbackResolution = resolveNewThreadModelSelection({
       defaultSelection:
         configuredDefaultModelSelection ??
         (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
           ? null
           : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+              targetProviders,
               targetServerSettings,
               projectRef.projectId,
             )),
       fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+      providers: targetProviders,
       settings: targetServerSettings,
       projectId: projectRef.projectId,
       now: Date.now(),
     });
+    // When a remote SSH server has no ready native agents, default new threads to the first ready "(Local)" proxy provider.
+    const hasReadyNativeProvider = targetProviders.some(
+      (provider) =>
+        !provider.instanceId.startsWith("local-proxy__") &&
+        provider.enabled &&
+        provider.installed &&
+        provider.status === "ready",
+    );
+    const firstReadyLocalProxy = !hasReadyNativeProvider
+      ? targetProviders.find(
+          (provider) =>
+            provider.instanceId.startsWith("local-proxy__") &&
+            provider.enabled &&
+            provider.installed &&
+            provider.status === "ready",
+        )
+      : undefined;
+    const localProxyDefaultSelection = firstReadyLocalProxy
+      ? {
+          instanceId: firstReadyLocalProxy.instanceId,
+          model:
+            firstReadyLocalProxy.models.find((m) => m.isDefault)?.slug ??
+            firstReadyLocalProxy.models[0]?.slug ??
+            "",
+        }
+      : null;
     const projectDefaultModelSelection = fallbackResolution.fallback
       ? fallbackResolution.selection
-      : configuredDefaultModelSelection;
+      : (configuredDefaultModelSelection ?? localProxyDefaultSelection);
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({

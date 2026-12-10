@@ -247,13 +247,11 @@ const make = Effect.gen(function* () {
     return ProviderAdapter.ProviderAdapterV2.of({
       instanceId,
       driver,
-      getCapabilities: Effect.fn("LocalProxyAdapterV2.getCapabilities")(function* () {
-        return LOCAL_PROXY_CAPABILITIES;
-      }),
-      planSelectionTransition: Effect.fn("LocalProxyAdapterV2.planSelectionTransition")(
-        function* (input) {
-          return acpSelectionTransition(input);
-        },
+      getCapabilities: Effect.fn("LocalProxyAdapterV2.getCapabilities")(() =>
+        Effect.succeed(LOCAL_PROXY_CAPABILITIES),
+      ),
+      planSelectionTransition: Effect.fn("LocalProxyAdapterV2.planSelectionTransition")((input) =>
+        Effect.succeed(acpSelectionTransition(input)),
       ),
       openSession: Effect.fn("LocalProxyAdapterV2.openSession")(function* (input) {
         const current = state;
@@ -580,21 +578,25 @@ const make = Effect.gen(function* () {
     }),
     getProxiedProviders: Effect.sync(() => state?.providers ?? []),
     changes: Stream.fromPubSub(changesPubSub),
-    getAdapter: Effect.fn("RemoteLocalProxyStore.getAdapter")(function* (instanceId) {
-      const provider = state?.providers.find((entry) => entry.instanceId === instanceId);
-      if (!provider) return undefined;
-      return makeAdapter(provider);
-    }),
-    getMetadata: Effect.fn("RemoteLocalProxyStore.getMetadata")(function* (instanceId) {
-      const provider = state?.providers.find((entry) => entry.instanceId === instanceId);
-      if (!provider) return undefined;
-      return {
-        driver: provider.driver,
-        continuationKey: `local-proxy:${provider.driver}:${instanceId}`,
-        enabled: true,
-        capabilities: LOCAL_PROXY_CAPABILITIES,
-      };
-    }),
+    getAdapter: Effect.fn("RemoteLocalProxyStore.getAdapter")((instanceId) =>
+      Effect.sync(() => {
+        const provider = state?.providers.find((entry) => entry.instanceId === instanceId);
+        if (!provider) return undefined;
+        return makeAdapter(provider);
+      }),
+    ),
+    getMetadata: Effect.fn("RemoteLocalProxyStore.getMetadata")((instanceId) =>
+      Effect.sync(() => {
+        const provider = state?.providers.find((entry) => entry.instanceId === instanceId);
+        if (!provider) return undefined;
+        return {
+          driver: provider.driver,
+          continuationKey: `local-proxy:${provider.driver}:${instanceId}`,
+          enabled: true,
+          capabilities: LOCAL_PROXY_CAPABILITIES,
+        };
+      }),
+    ),
   });
 });
 

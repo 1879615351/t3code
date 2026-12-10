@@ -256,6 +256,7 @@ const RemoteLaunchResult = Schema.Struct({
 const RemoteUploadProbeResult = Schema.Struct({
   ready: Schema.Boolean,
   platformKey: Schema.NullOr(Schema.String),
+  installedSha256: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -1232,11 +1233,18 @@ const REMOTE_UPLOAD_PROBE_SCRIPT = `set -eu
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 T3_READY=false
+T3_INSTALLED_SHA='null'
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
 if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
   T3_READY=true
 elif [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
   T3_READY=true
+  T3_RAW_SHA="$(cat "$T3_RUNTIME_DIR/.archive-sha256" 2>/dev/null || true)"
+  case "$T3_RAW_SHA" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+      T3_INSTALLED_SHA="\\"$T3_RAW_SHA\\""
+      ;;
+  esac
 fi
 case "$(uname -s) $(uname -m)" in
   "Darwin arm64") T3_PLATFORM_KEY='"darwin-arm64"' ;;
@@ -1244,7 +1252,7 @@ case "$(uname -s) $(uname -m)" in
   "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY='"linux-x64"' ;;
   *) T3_PLATFORM_KEY='null' ;;
 esac
-printf '{"ready":%s,"platformKey":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY"
+printf '{"ready":%s,"platformKey":%s,"installedSha256":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA"
 `;
 
 const REMOTE_UPLOAD_INSTALL_SCRIPT = `set -eu
@@ -1253,7 +1261,7 @@ T3_ARCHIVE=@@T3_ARCHIVE@@
 T3_EXPECTED=@@T3_EXPECTED_SHA256@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] && [ "$(cat "$T3_RUNTIME_DIR/.archive-sha256" 2>/dev/null)" = "$T3_EXPECTED" ]
 }
 if t3_runtime_ready; then
   cat >/dev/null
@@ -1318,6 +1326,24 @@ if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
   exit 1
 fi
 printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
+printf '%s\\n' "$T3_EXPECTED" > "$T3_STAGING/.archive-sha256"
+# Stop any stale managed t3 process running from the previous runtime binary so the
+# subsequent launch starts the upgraded server immediately.
+for T3_PID_FILE in "$HOME"/.t3/userdata/ssh-*.pid "$HOME"/.t3/runtime/ssh-*.pid "$HOME"/.t3/ssh-tunnels/*/pid; do
+  if [ -f "$T3_PID_FILE" ]; then
+    T3_OLD_PID="$(cat "$T3_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$T3_OLD_PID" ] && kill -0 "$T3_OLD_PID" 2>/dev/null; then
+      kill "$T3_OLD_PID" 2>/dev/null || true
+    fi
+  fi
+done
+if command -v ps >/dev/null 2>&1; then
+  for T3_OLD_PID in $(ps -eo pid=,args= 2>/dev/null | awk -v target="$T3_RUNTIME_DIR/t3" 'index($0, target) > 0 { print $1 }'); do
+    if [ "$T3_OLD_PID" != "$$" ]; then
+      kill "$T3_OLD_PID" 2>/dev/null || true
+    fi
+  done
+fi
 rm -rf "$T3_RUNTIME_DIR"
 mv "$T3_STAGING" "$T3_RUNTIME_DIR"
 `;
@@ -1522,9 +1548,6 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
           }),
       ),
     );
-    if (probe.ready) {
-      return { uploaded: false };
-    }
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const explicitPath = runner?.uploadArchivePath?.trim() || "";
@@ -1540,11 +1563,16 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
       if (exists) localArchivePath = candidate;
     }
     if (localArchivePath === null) {
-      yield* Effect.logWarning("ssh.remoteServer.upload.skipped", {
-        ...sshTargetLogFields(target),
-        archiveVersion,
-        platformKey: probe.platformKey,
-      });
+      if (!probe.ready) {
+        yield* Effect.logWarning("ssh.remoteServer.upload.skipped", {
+          ...sshTargetLogFields(target),
+          archiveVersion,
+          platformKey: probe.platformKey,
+        });
+      }
+      return { uploaded: false };
+    }
+    if (probe.ready && probe.installedSha256 === undefined) {
       return { uploaded: false };
     }
     const archiveBytes = yield* fileSystem.readFile(localArchivePath).pipe(
@@ -1559,13 +1587,21 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
     );
     const digestService = yield* Digest.Digest;
     const expectedSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, archiveBytes));
+    if (probe.ready && probe.installedSha256 === expectedSha256) {
+      return { uploaded: false };
+    }
     const archiveName = pathService.basename(localArchivePath);
-    yield* Effect.logInfo("ssh.remoteServer.upload.start", {
-      ...sshTargetLogFields(target),
-      archiveVersion,
-      archiveName,
-      byteLength: archiveBytes.byteLength,
-    });
+    yield* Effect.logInfo(
+      probe.ready ? "ssh.remoteServer.upload.upgrade.start" : "ssh.remoteServer.upload.start",
+      {
+        ...sshTargetLogFields(target),
+        archiveVersion,
+        archiveName,
+        byteLength: archiveBytes.byteLength,
+        ...(probe.installedSha256 ? { previousSha256: probe.installedSha256 } : {}),
+        expectedSha256,
+      },
+    );
     yield* runSshCommand(target, {
       remoteCommandArgs: [
         "sh",

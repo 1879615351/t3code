@@ -65,7 +65,7 @@ import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
-import { ideFixDiagnosticsDraft } from "./ideAgentActions";
+import { ideFixDiagnosticsDraft, remoteWorkspaceAgentHint } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
 import { IdeGitPanel } from "./IdeGitPanel";
 import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
@@ -202,6 +202,7 @@ function IdeEnvironmentStatusPill(props: {
   readonly chatEnvironmentId: EnvironmentId;
   readonly cwd: string;
   readonly projectName: string;
+  readonly composerDraftTarget: ComposerThreadTarget;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -281,6 +282,12 @@ function IdeEnvironmentStatusPill(props: {
     });
     store.setMode("ide");
 
+    const previousDraft = useComposerDraftStore
+      .getState()
+      .getComposerDraft(props.composerDraftTarget);
+    const previousPrompt = previousDraft?.prompt.trim() ?? "";
+    const previousComments = previousDraft?.reviewComments ?? [];
+
     const existingLocalProject = readProjects().find(
       (project) => project.environmentId === primaryEnvironmentId,
     );
@@ -295,7 +302,25 @@ function IdeEnvironmentStatusPill(props: {
       }
     }
     if (targetProjectId !== null) {
-      await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));
+      const opened = await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));
+      if (opened) {
+        const draftStore = useComposerDraftStore.getState();
+        const hint = remoteWorkspaceAgentHint(label, props.cwd);
+        const inlineQuotes = previousComments.map((comment) => {
+          const codeBlock = comment.diff.trim();
+          const header = `\`${comment.filePath}\` (${comment.rangeLabel}):`;
+          return codeBlock
+            ? `${header}\n\`\`\`${comment.fenceLanguage ?? ""}\n${codeBlock}\n\`\`\`${comment.text.trim() ? `\n${comment.text.trim()}` : ""}`
+            : header;
+        });
+        const cleanedPreviousPrompt = previousPrompt
+          .replace(/\[review_comment\s+[^\]]+\]/gu, "")
+          .trim();
+        const parts = [hint, ...inlineQuotes, cleanedPreviousPrompt].filter(
+          (part) => part.length > 0,
+        );
+        draftStore.setPrompt(opened.draftId, `${parts.join("\n\n")}\n\n`);
+      }
     } else {
       await navigate({ to: "/" });
     }
@@ -437,6 +462,7 @@ function IdeStatusBar(props: {
   readonly chatEnvironmentId: EnvironmentId;
   readonly cwd: string;
   readonly projectName: string;
+  readonly composerDraftTarget: ComposerThreadTarget;
   readonly activeTab: IdeTabSpec | null;
   readonly lsp: IdeWorkspaceLspState;
 }) {
@@ -454,6 +480,7 @@ function IdeStatusBar(props: {
         chatEnvironmentId={props.chatEnvironmentId}
         cwd={props.cwd}
         projectName={props.projectName}
+        composerDraftTarget={props.composerDraftTarget}
       />
       <button
         type="button"
@@ -1075,6 +1102,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
           chatEnvironmentId={props.chatEnvironmentId ?? environmentId}
           cwd={cwd}
           projectName={props.projectName}
+          composerDraftTarget={props.composerDraftTarget}
           activeTab={activeTab}
           lsp={lsp}
         />

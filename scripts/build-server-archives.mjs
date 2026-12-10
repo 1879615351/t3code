@@ -40,6 +40,30 @@ const TARGET_MAP = {
 
 NodeFS.mkdirSync(outputDir, { recursive: true });
 
+const resourceMonitorDstDir = NodePath.join(repoRoot, "apps", "server", "dist", "resource-monitor");
+const resourceMonitorExe =
+  hostPlatform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+const resourceMonitorSrc = NodePath.join(
+  repoRoot,
+  "native",
+  "resource-monitor",
+  "target",
+  "release",
+  resourceMonitorExe,
+);
+if (!NodeFS.existsSync(NodePath.join(resourceMonitorDstDir, resourceMonitorExe))) {
+  if (!NodeFS.existsSync(resourceMonitorSrc)) {
+    console.log("[build-server-archives] Building native resource-monitor...");
+    NodeChildProcess.execFileSync(
+      "cargo",
+      ["build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml"],
+      { cwd: repoRoot, stdio: "inherit" },
+    );
+  }
+  NodeFS.mkdirSync(resourceMonitorDstDir, { recursive: true });
+  NodeFS.copyFileSync(resourceMonitorSrc, NodePath.join(resourceMonitorDstDir, resourceMonitorExe));
+}
+
 for (const targetKey of targets) {
   const spec = TARGET_MAP[targetKey];
   if (!spec) {

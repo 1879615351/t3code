@@ -146,5 +146,9 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:server:gpu-stats",
       tag: WS_METHODS.serverGetGpuStats,
     }),
+    systemStats: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:system-stats",
+      tag: WS_METHODS.serverGetSystemStats,
+    }),
   };
 }

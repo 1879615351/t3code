@@ -73,6 +73,7 @@ import { IdeProblemsPanel } from "./IdeProblemsPanel";
 import { IdeQuickOpenDialog } from "./IdeQuickOpenDialog";
 import { IdeSearchPanel } from "./IdeSearchPanel";
 import { IdeSshPortForwardPopover } from "./IdeSshPortForwardPopover";
+import { IdeSystemMonitorPopover } from "./IdeSystemMonitorPopover";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
 import { type IdeWorkspaceLspState, lspLanguageForPath, useIdeWorkspaceLsp } from "./useIdeLsp";
 
@@ -346,6 +347,7 @@ function IdeStatusBar(props: {
     <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
       <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
       {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
+      <IdeSystemMonitorPopover environmentId={props.environmentId} cwd={props.cwd} />
       <IdeGpuMonitorPopover environmentId={props.environmentId} />
       <button
         type="button"

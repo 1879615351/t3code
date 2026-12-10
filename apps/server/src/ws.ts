@@ -4393,6 +4393,7 @@ export const layerWsRpc = (
         [WS_METHODS.lspRename]: (input) => lsp.rename(input),
         [WS_METHODS.lspInlayHints]: (input) => lsp.inlayHints(input),
         [WS_METHODS.serverGetGpuStats]: () => lsp.getGpuStats,
+        [WS_METHODS.serverGetSystemStats]: (input) => lsp.getSystemStats(input),
         [WS_METHODS.lspDiagnostics]: (input) => lsp.diagnostics(input),
         [WS_METHODS.lspSubscribeEvents]: (input) => lsp.subscribeEvents(input),
         [WS_METHODS.remoteWorkspaceRegisterTarget]: (input) =>

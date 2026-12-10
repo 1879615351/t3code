@@ -14218,6 +14218,31 @@
   "a5b390112a8cb7b5": "SSH Port Forwarding",
   "5cdbac5a24a5c12c": "Forward",
   "37a4dd9f94777900": "No active forwarded ports.",
+  "627a7e2050668fcc": ["CPU ", ["cpu"], "% · RAM ", ["mem"], "% · Disk ", ["disk"], "%"],
+  "6b09d8b2b3988337": ["CPU ", ["cpu"], "% · RAM ", ["mem"], "%"],
+  "8be0d1155b9c502c": "Refresh system stats",
+  "2f74909872557b4b": "System Resources",
+  "68a5afaed7c683a0": [
+    "CPU (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cores)"
+  ],
+  "253d0609ed12d443": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% · load ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "09cc0b4b5cb9b64b": "Pamięć",
+  "6e423d46c0871815": "Disk",
   "f8962773eb6a6afc": "Ask",
   "0c26059ad826d2b5": "Edit…",
   "392f577fc4dc4e94": "Describe the change, then press Enter",
@@ -18702,7 +18727,6 @@
   "a1a3b45ced645479": "Maks.",
   "1ee723c0197d6afc": "Ładowanie nazw spanów...",
   "ee028b4f46a2c336": "CPU",
-  "09cc0b4b5cb9b64b": "Pamięć",
   "eb630eef24d5c30a": "PID",
   "6d1395f41c06e0c9": "Typ",
   "a2d779b25fa4a143": "Zabij",

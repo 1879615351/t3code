@@ -276,6 +276,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.lspRename]: "lsp",
   [WS_METHODS.lspInlayHints]: "lsp",
   [WS_METHODS.serverGetGpuStats]: "server",
+  [WS_METHODS.serverGetSystemStats]: "server",
   [WS_METHODS.lspDiagnostics]: "lsp",
   [WS_METHODS.lspSubscribeEvents]: "lsp",
   [WS_METHODS.remoteWorkspaceRegisterTarget]: "remoteWorkspace",

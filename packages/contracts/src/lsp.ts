@@ -377,6 +377,29 @@ export const GpuStatsResult = Schema.Struct({
 });
 export type GpuStatsResult = typeof GpuStatsResult.Type;
 
+export const SystemDiskMetrics = Schema.Struct({
+  mountPath: TrimmedNonEmptyString,
+  usedGiB: Schema.Number,
+  totalGiB: Schema.Number,
+  usePercent: Schema.Number,
+});
+export type SystemDiskMetrics = typeof SystemDiskMetrics.Type;
+
+export const SystemStatsInput = Schema.Struct({
+  cwd: Schema.optional(TrimmedNonEmptyString),
+});
+export type SystemStatsInput = typeof SystemStatsInput.Type;
+
+export const SystemStatsResult = Schema.Struct({
+  cpuCores: NonNegativeInt,
+  loadAvg1m: Schema.Number,
+  cpuPercent: Schema.Number,
+  memoryUsedMiB: Schema.Number,
+  memoryTotalMiB: Schema.Number,
+  disk: Schema.optional(SystemDiskMetrics),
+});
+export type SystemStatsResult = typeof SystemStatsResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

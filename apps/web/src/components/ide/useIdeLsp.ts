@@ -18,6 +18,7 @@ import {
   type LspSignatureHelpResult,
   type LspSyncDocumentAction,
   type LspWorkspaceSymbol,
+  type SystemStatsResult,
 } from "@t3tools/contracts";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
@@ -393,6 +394,17 @@ export async function runServerGetGpuStats(
   const result = await runAtomCommand(appAtomRegistry, lspEnvironment.gpuStats, {
     environmentId,
     input: {},
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runServerGetSystemStats(
+  environmentId: EnvironmentId,
+  cwd?: string,
+): Promise<SystemStatsResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.systemStats, {
+    environmentId,
+    input: cwd ? { cwd } : {},
   });
   return result._tag === "Success" ? result.value : null;
 }

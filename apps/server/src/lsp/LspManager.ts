@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
+
 import {
   type GpuDeviceMetrics,
   type GpuStatsResult,
@@ -43,6 +46,9 @@ import {
   type LspWorkspaceSymbol,
   type LspWorkspaceSymbolsInput,
   type LspWorkspaceSymbolsResult,
+  type SystemDiskMetrics,
+  type SystemStatsInput,
+  type SystemStatsResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -149,6 +155,7 @@ export class LspManager extends Context.Service<
       input: LspInlayHintsInput,
     ) => Effect.Effect<LspInlayHintsResult, LspError>;
     readonly getGpuStats: Effect.Effect<GpuStatsResult>;
+    readonly getSystemStats: (input: SystemStatsInput) => Effect.Effect<SystemStatsResult>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1224,6 +1231,68 @@ const make = Effect.gen(function* () {
     return { available: gpus.length > 0, gpus };
   });
 
+  const getSystemStats: LspManager["Service"]["getSystemStats"] = Effect.fn(
+    "LspManager.getSystemStats",
+  )(function* (input) {
+    const cpuCores = Math.max(1, NodeOS.cpus().length);
+    const loadAvg1m = NodeOS.loadavg()[0] ?? 0;
+    const cpuPercent = Math.min(100, Math.max(0, Math.round((loadAvg1m / cpuCores) * 100)));
+    const totalBytes = NodeOS.totalmem();
+    const memoryTotalMiB = Math.round(totalBytes / (1024 * 1024));
+    let availableBytes = NodeOS.freemem();
+    const memInfo = yield* fileSystem
+      .readFileString("/proc/meminfo")
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (memInfo) {
+      const match = /^MemAvailable:\s+(\d+)\s+kB$/mu.exec(memInfo);
+      if (match?.[1]) {
+        const kb = Number.parseInt(match[1], 10);
+        if (Number.isFinite(kb) && kb >= 0) availableBytes = kb * 1024;
+      }
+    }
+    const memoryUsedMiB = Math.max(
+      0,
+      Math.round((totalBytes - Math.min(totalBytes, availableBytes)) / (1024 * 1024)),
+    );
+    const targetPath = input.cwd?.trim() || "/";
+    const dfOut = yield* spawner.string(ChildProcess.make("df", ["-kP", targetPath])).pipe(
+      Effect.timeoutOption(Duration.seconds(2)),
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
+      Effect.orElseSucceed(() => ""),
+    );
+    let disk: SystemDiskMetrics | undefined;
+    const lines = dfOut
+      .split(/\r?\n/u)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length >= 2) {
+      const cols = lines[lines.length - 1]!.split(/\s+/u);
+      const totalKiB = Number.parseInt(cols[1] ?? "", 10);
+      const usedKiB = Number.parseInt(cols[2] ?? "", 10);
+      const pctStr = (cols[4] ?? "").replace("%", "");
+      const usePercent = Number.parseInt(pctStr, 10);
+      const mountPath = cols.slice(5).join(" ") || targetPath;
+      if (Number.isFinite(totalKiB) && totalKiB > 0 && Number.isFinite(usedKiB)) {
+        disk = {
+          mountPath,
+          usedGiB: Math.round((usedKiB / (1024 * 1024)) * 10) / 10,
+          totalGiB: Math.round((totalKiB / (1024 * 1024)) * 10) / 10,
+          usePercent: Number.isFinite(usePercent)
+            ? Math.min(100, Math.max(0, usePercent))
+            : Math.round((usedKiB / totalKiB) * 100),
+        };
+      }
+    }
+    return {
+      cpuCores,
+      loadAvg1m: Math.round(loadAvg1m * 100) / 100,
+      cpuPercent,
+      memoryUsedMiB,
+      memoryTotalMiB,
+      ...(disk ? { disk } : {}),
+    };
+  });
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1279,6 +1348,7 @@ const make = Effect.gen(function* () {
     rename,
     inlayHints,
     getGpuStats,
+    getSystemStats,
     diagnostics,
     subscribeEvents,
   });

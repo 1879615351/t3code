@@ -208,6 +208,8 @@ import {
   LspSignatureHelpResult,
   LspWorkspaceSymbolsInput,
   LspWorkspaceSymbolsResult,
+  SystemStatsInput,
+  SystemStatsResult,
   LspEnsureServerInput,
   LspError,
   LspHoverResult,
@@ -673,6 +675,7 @@ export const WS_METHODS = {
   lspRename: "lsp.rename",
   lspInlayHints: "lsp.inlayHints",
   serverGetGpuStats: "server.getGpuStats",
+  serverGetSystemStats: "server.getSystemStats",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2361,6 +2364,12 @@ const WsServerGetGpuStatsRpc = Rpc.make(WS_METHODS.serverGetGpuStats, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerGetSystemStatsRpc = Rpc.make(WS_METHODS.serverGetSystemStats, {
+  payload: SystemStatsInput,
+  success: SystemStatsResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3202,6 +3211,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspRenameRpc,
   WsLspInlayHintsRpc,
   WsServerGetGpuStatsRpc,
+  WsServerGetSystemStatsRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

@@ -33,7 +33,10 @@ import {
   type GitCommandFailureReason,
   T3_PROJECT_FILE_NAME,
   type ReviewBranchCommitsInput,
+  type ReviewCommitHistoryInput,
   type ReviewDiffChangeType,
+  type ReviewFileAtRefInput,
+  type ReviewFileBlameInput,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffFileStat,
@@ -53,6 +56,13 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
+import {
+  GIT_HISTORY_BODY_FORMAT,
+  GIT_HISTORY_FORMAT,
+  isContainedRelativePath,
+  parseGitBlameIncremental,
+  parseGitHistoryLog,
+} from "./gitHistory.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -7845,6 +7855,175 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { oldContents, newContents };
   });
 
+  const REVIEW_HISTORY_DEFAULT_LIMIT = 50;
+  const REVIEW_HISTORY_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+  const REVIEW_FILE_AT_REF_MAX_BYTES = 2 * 1024 * 1024;
+  const REVIEW_BLAME_MAX_FILE_BYTES = 512 * 1024;
+
+  const reviewHistoryError = (operation: string, cwd: string, detail: string) =>
+    new GitCommandError({ operation, command: "git", cwd, detail });
+
+  const getReviewCommitHistory = Effect.fn("getReviewCommitHistory")(function* (
+    input: ReviewCommitHistoryInput,
+  ) {
+    const operation = "GitVcsDriver.getReviewCommitHistory";
+    if (input.path !== undefined && !isContainedRelativePath(input.path)) {
+      return yield* reviewHistoryError(
+        operation,
+        input.cwd,
+        "History path must stay in the workspace.",
+      );
+    }
+    const head = yield* executeGit(
+      `${operation}.head`,
+      input.cwd,
+      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    // An unborn branch has no history yet.
+    if (head.exitCode !== 0 && input.ref === undefined) return { commits: [], nextCursor: null };
+    const limit = input.limit ?? REVIEW_HISTORY_DEFAULT_LIMIT;
+    const cursor = input.cursor ?? 0;
+    const includeBody = input.includeBody === true;
+    const result = yield* executeGit(
+      operation,
+      input.cwd,
+      [
+        "log",
+        "-z",
+        "--no-notes",
+        "--no-show-signature",
+        "--no-color",
+        `--format=${includeBody ? GIT_HISTORY_BODY_FORMAT : GIT_HISTORY_FORMAT}`,
+        // --follow switches paths while walking, so --skip would skip the rename it must see.
+        ...(input.path === undefined
+          ? [`--max-count=${limit + 1}`, `--skip=${cursor}`]
+          : [`--max-count=${cursor + limit + 1}`]),
+        ...(input.query === undefined && input.author === undefined
+          ? []
+          : ["--fixed-strings", "--regexp-ignore-case"]),
+        ...(input.query === undefined ? [] : [`--grep=${input.query}`]),
+        ...(input.author === undefined ? [] : [`--author=${input.author}`]),
+        ...(input.path === undefined ? [] : ["--follow", "--name-only"]),
+        "--end-of-options",
+        input.ref ?? "HEAD",
+        "--",
+        ...(input.path === undefined ? [] : [input.path]),
+      ],
+      {
+        maxOutputBytes: REVIEW_HISTORY_MAX_OUTPUT_BYTES,
+        appendTruncationMarker: false,
+      },
+    );
+    if (result.exitCode !== 0) {
+      return yield* reviewHistoryError(operation, input.cwd, "Could not read the commit history.");
+    }
+    const parsed = parseGitHistoryLog(result.stdout, {
+      includeBody,
+      truncated: result.stdoutTruncated,
+    });
+    const commits = input.path === undefined ? parsed : parsed.slice(cursor);
+    const hasMore = commits.length > limit || result.stdoutTruncated;
+    const page = commits.slice(0, limit);
+    return { commits: page, nextCursor: hasMore ? cursor + page.length : null };
+  });
+
+  const getReviewFileAtRef = Effect.fn("getReviewFileAtRef")(function* (
+    input: ReviewFileAtRefInput,
+  ) {
+    const operation = "GitVcsDriver.getReviewFileAtRef";
+    if (!isContainedRelativePath(input.relativePath)) {
+      return yield* reviewHistoryError(
+        operation,
+        input.cwd,
+        "File path must stay in the workspace.",
+      );
+    }
+    const object = `${input.ref}:./${input.relativePath.replaceAll("\\", "/")}`;
+    const absent = {
+      relativePath: input.relativePath,
+      ref: input.ref,
+      contents: "",
+      exists: false,
+      binary: false,
+      truncated: false,
+    };
+    const type = yield* executeGit(`${operation}.type`, input.cwd, ["cat-file", "-t", object], {
+      allowNonZeroExit: true,
+    });
+    if (type.exitCode !== 0) return absent;
+    if (type.stdout.trim() !== "blob") {
+      return yield* reviewHistoryError(
+        operation,
+        input.cwd,
+        "The path is not a file at that revision.",
+      );
+    }
+    const blob = yield* executeGit(`${operation}.blob`, input.cwd, ["cat-file", "blob", object], {
+      maxOutputBytes: REVIEW_FILE_AT_REF_MAX_BYTES,
+    });
+    const binary = blob.stdout.includes("\0");
+    return {
+      ...absent,
+      contents: binary ? "" : blob.stdout,
+      exists: true,
+      binary,
+      truncated: blob.stdoutTruncated,
+    };
+  });
+
+  const getReviewFileBlame = Effect.fn("getReviewFileBlame")(function* (
+    input: ReviewFileBlameInput,
+  ) {
+    const operation = "GitVcsDriver.getReviewFileBlame";
+    if (!isContainedRelativePath(input.relativePath)) {
+      return yield* reviewHistoryError(
+        operation,
+        input.cwd,
+        "File path must stay in the workspace.",
+      );
+    }
+    const empty = { relativePath: input.relativePath, commits: [], ranges: [], tooLarge: false };
+    let size: number;
+    if (input.ref === undefined) {
+      const absolutePath = path.resolve(input.cwd, input.relativePath);
+      const info = yield* fileSystem.stat(absolutePath).pipe(Effect.option);
+      if (Option.isNone(info) || info.value.type !== "File") return empty;
+      size = Number(info.value.size);
+    } else {
+      const object = `${input.ref}:./${input.relativePath.replaceAll("\\", "/")}`;
+      const sized = yield* executeGit(`${operation}.size`, input.cwd, ["cat-file", "-s", object], {
+        allowNonZeroExit: true,
+      });
+      if (sized.exitCode !== 0) return empty;
+      size = Number(sized.stdout.trim());
+    }
+    if (!Number.isFinite(size) || size > REVIEW_BLAME_MAX_FILE_BYTES) {
+      return { ...empty, tooLarge: true };
+    }
+    const result = yield* executeGit(
+      operation,
+      input.cwd,
+      [
+        "blame",
+        "--incremental",
+        // Blame parses its own options and rejects --end-of-options; ReviewRevision never starts with "-".
+        ...(input.ref === undefined ? [] : [input.ref]),
+        "--",
+        input.relativePath,
+      ],
+      { allowNonZeroExit: true, maxOutputBytes: 16 * 1024 * 1024 },
+    );
+    // Untracked files and paths outside history have nothing to blame.
+    if (result.exitCode !== 0) return empty;
+    if (result.stdoutTruncated) return { ...empty, tooLarge: true };
+    return {
+      relativePath: input.relativePath,
+      ...parseGitBlameIncremental(result.stdout),
+      tooLarge: false,
+    };
+  });
+
   const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
     runGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
       Effect.map(trimAsciiWhitespace),
@@ -10091,6 +10270,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
+    getReviewCommitHistory,
+    getReviewFileAtRef,
+    getReviewFileBlame,
     readConfigValue,
     readBranchBase,
     resolveBranchName,

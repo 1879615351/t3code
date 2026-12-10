@@ -14,3 +14,8 @@ export function isEditableFocused(target: EventTarget | null = document.activeEl
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
   return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
 }
+
+/** The IDE code editor keeps editor keys such as find, save and indent from app shortcuts. */
+export function isIdeEditorFocused(target: EventTarget | null = document.activeElement): boolean {
+  return target instanceof Element && target.closest("[data-ide-editor]") !== null;
+}

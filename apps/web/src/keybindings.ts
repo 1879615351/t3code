@@ -23,7 +23,7 @@ import {
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
-import { isEditableFocused } from "./lib/editableFocus";
+import { isEditableFocused, isIdeEditorFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "./keyboardLayout";
 
@@ -92,6 +92,7 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     isWeb: !isElectron,
     isDesktop: isElectron,
     editableFocus: false,
+    ideEditorFocus: false,
     isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
   };
@@ -299,6 +300,12 @@ function matchShortcutCommand(
       typeof document !== "undefined"
     ) {
       resolved.editableFocus = isEditableFocused(event.target ?? document.activeElement);
+    }
+    if (
+      (extraContext?.ideEditorFocus ?? options?.context?.ideEditorFocus) === undefined &&
+      typeof document !== "undefined"
+    ) {
+      resolved.ideEditorFocus = isIdeEditorFocused(event.target ?? document.activeElement);
     }
     context = resolved;
     return resolved;

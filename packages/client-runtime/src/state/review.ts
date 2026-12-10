@@ -193,6 +193,25 @@ export function createReviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
     }),
+    commitHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:commit-history",
+      tag: WS_METHODS.reviewGetCommitHistory,
+      staleTimeMs: 15_000,
+      idleTtlMs: 5 * 60_000,
+    }),
+    // A revision's contents never change, so a read stays fresh while anyone holds it.
+    fileAtRef: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:file-at-ref",
+      tag: WS_METHODS.reviewGetFileAtRef,
+      staleTimeMs: 5 * 60_000,
+      idleTtlMs: 5 * 60_000,
+    }),
+    fileBlame: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:file-blame",
+      tag: WS_METHODS.reviewGetFileBlame,
+      staleTimeMs: 10_000,
+      idleTtlMs: 60_000,
+    }),
     diffPreview,
     /**
      * Call before refreshing a preview for a user Refresh: once it settles, its loaded patches

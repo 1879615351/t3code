@@ -193,6 +193,12 @@ import {
 import {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
+  ReviewCommitHistoryInput,
+  ReviewCommitHistoryResult,
+  ReviewFileAtRefInput,
+  ReviewFileAtRefResult,
+  ReviewFileBlameInput,
+  ReviewFileBlameResult,
   ReviewDiffFileContentsInput,
   ReviewDiffFileContentsResult,
   ReviewDiffPreviewError,
@@ -591,6 +597,9 @@ export const WS_METHODS = {
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
   reviewGetDiffFileContents: "review.getDiffFileContents",
+  reviewGetCommitHistory: "review.getCommitHistory",
+  reviewGetFileAtRef: "review.getFileAtRef",
+  reviewGetFileBlame: "review.getFileBlame",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2129,6 +2138,24 @@ const WsReviewGetDiffFileContentsRpc = Rpc.make(WS_METHODS.reviewGetDiffFileCont
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsReviewGetCommitHistoryRpc = Rpc.make(WS_METHODS.reviewGetCommitHistory, {
+  payload: ReviewCommitHistoryInput,
+  success: ReviewCommitHistoryResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
+const WsReviewGetFileAtRefRpc = Rpc.make(WS_METHODS.reviewGetFileAtRef, {
+  payload: ReviewFileAtRefInput,
+  success: ReviewFileAtRefResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
+const WsReviewGetFileBlameRpc = Rpc.make(WS_METHODS.reviewGetFileBlame, {
+  payload: ReviewFileBlameInput,
+  success: ReviewFileBlameResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2912,6 +2939,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,
+  WsReviewGetCommitHistoryRpc,
+  WsReviewGetFileAtRefRpc,
+  WsReviewGetFileBlameRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,

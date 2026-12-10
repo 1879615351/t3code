@@ -32,6 +32,12 @@ import {
   type ReviewDiffPreviewResult,
   type ReviewDiffFileContentsInput,
   type ReviewDiffFileContentsResult,
+  type ReviewCommitHistoryInput,
+  type ReviewCommitHistoryResult,
+  type ReviewFileAtRefInput,
+  type ReviewFileAtRefResult,
+  type ReviewFileBlameInput,
+  type ReviewFileBlameResult,
   type VcsInitInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -494,6 +500,15 @@ export class GitVcsDriver extends Context.Service<
     readonly getReviewDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, GitCommandError>;
+    readonly getReviewCommitHistory: (
+      input: ReviewCommitHistoryInput,
+    ) => Effect.Effect<ReviewCommitHistoryResult, GitCommandError>;
+    readonly getReviewFileAtRef: (
+      input: ReviewFileAtRefInput,
+    ) => Effect.Effect<ReviewFileAtRefResult, GitCommandError>;
+    readonly getReviewFileBlame: (
+      input: ReviewFileBlameInput,
+    ) => Effect.Effect<ReviewFileBlameResult, GitCommandError>;
     readonly readConfigValue: (
       cwd: string,
       key: string,

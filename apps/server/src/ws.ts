@@ -4328,6 +4328,9 @@ export const layerWsRpc = (
         [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+        [WS_METHODS.reviewGetCommitHistory]: (input) => review.getCommitHistory(input),
+        [WS_METHODS.reviewGetFileAtRef]: (input) => review.getFileAtRef(input),
+        [WS_METHODS.reviewGetFileBlame]: (input) => review.getFileBlame(input),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>

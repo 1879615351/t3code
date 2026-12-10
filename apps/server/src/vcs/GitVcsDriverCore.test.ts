@@ -2446,6 +2446,90 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect("pages file history across a rename and reads and blames past revisions", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "src/kernel.cu", "__global__ void k() {}\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add kernel"]);
+        const added = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["mv", "src/kernel.cu", "src/kernels.cu"]);
+        yield* git(cwd, ["commit", "-m", "rename kernel", "-m", "keeps the launch config"]);
+        yield* writeTextFile(cwd, "src/kernels.cu", "__global__ void k() {}\n// tuned\n");
+        yield* git(cwd, ["commit", "-am", "tune kernel"]);
+        yield* git(cwd, ["tag", "v1"]);
+
+        const first = yield* driver.getReviewCommitHistory({
+          cwd,
+          path: "src/kernels.cu",
+          limit: 2,
+          includeBody: true,
+        });
+        assert.deepStrictEqual(
+          first.commits.map((commit) => [commit.subject, commit.path]),
+          [
+            ["tune kernel", "src/kernels.cu"],
+            ["rename kernel", "src/kernels.cu"],
+          ],
+        );
+        assert.include(first.commits[0]!.refs, "tag: v1");
+        assert.equal(first.commits[1]!.body, "keeps the launch config");
+        assert.equal(first.nextCursor, 2);
+        const second = yield* driver.getReviewCommitHistory({
+          cwd,
+          path: "src/kernels.cu",
+          limit: 2,
+          cursor: first.nextCursor!,
+        });
+        assert.deepStrictEqual(
+          second.commits.map((commit) => [commit.sha, commit.path]),
+          [[added, "src/kernel.cu"]],
+        );
+        assert.isNull(second.nextCursor);
+        const searched = yield* driver.getReviewCommitHistory({ cwd, query: "RENAME" });
+        assert.deepStrictEqual(
+          searched.commits.map((commit) => commit.subject),
+          ["rename kernel"],
+        );
+
+        const old = yield* driver.getReviewFileAtRef({
+          cwd,
+          relativePath: "src/kernel.cu",
+          ref: added,
+        });
+        assert.deepStrictEqual([old.exists, old.contents], [true, "__global__ void k() {}\n"]);
+        const missing = yield* driver.getReviewFileAtRef({
+          cwd,
+          relativePath: "src/kernels.cu",
+          ref: added,
+        });
+        assert.isFalse(missing.exists);
+        const escaped = yield* driver
+          .getReviewFileAtRef({ cwd, relativePath: "../outside.txt", ref: "HEAD" })
+          .pipe(Effect.flip);
+        assert.equal(escaped._tag, "GitCommandError");
+
+        yield* writeTextFile(
+          cwd,
+          "src/kernels.cu",
+          "__global__ void k() {}\n// tuned\n// uncommitted\n",
+        );
+        const blame = yield* driver.getReviewFileBlame({ cwd, relativePath: "src/kernels.cu" });
+        const blamedLine = (line: number) => {
+          const range = blame.ranges.find(
+            (entry) => line >= entry.startLine && line < entry.startLine + entry.lineCount,
+          )!;
+          return blame.commits[range.commit]!;
+        };
+        assert.equal(blamedLine(1).subject, "add kernel");
+        assert.equal(blamedLine(2).subject, "tune kernel");
+        assert.match(blamedLine(3).sha, /^0+$/);
+        assert.isFalse(blame.tooLarge);
+      }),
+    );
+
     it.effect("diffs a root commit against the empty tree but rejects a shallow boundary", () =>
       Effect.gen(function* () {
         const upstream = yield* makeTmpDir();

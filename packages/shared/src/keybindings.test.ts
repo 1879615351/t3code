@@ -298,7 +298,7 @@ describe("extractKeybindingOverrides", () => {
     const reorderedNavigationBack = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+ü", command: "script.build.run" },
-        { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+        { key: "mod+[", command: "navigation.back", when: "!terminalFocus && !ideEditorFocus" },
       ]),
     );
     const extractedNavigationBack = extractKeybindingOverrides(reorderedNavigationBack);

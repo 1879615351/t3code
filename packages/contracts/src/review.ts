@@ -128,3 +128,105 @@ export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
 
 export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);
 export type ReviewDiffPreviewError = typeof ReviewDiffPreviewError.Type;
+
+// Passed to git as one revision: never option-looking, never a range or a `rev:path` read.
+export const ReviewRevision = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(256),
+  Schema.isPattern(/^(?!-)(?!.*\.\.)[^\s:\\]+$/),
+);
+export type ReviewRevision = typeof ReviewRevision.Type;
+
+const ReviewFilePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096));
+
+export const ReviewCommitHistoryInput = Schema.Struct({
+  cwd: NonBlankString,
+  /** Where history starts; HEAD when omitted. */
+  ref: Schema.optionalKey(ReviewRevision),
+  /** A workspace-relative file to follow through renames. */
+  path: Schema.optionalKey(ReviewFilePath),
+  /** Matches commit messages. */
+  query: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  author: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** Commits to skip: a previous page's `nextCursor`. */
+  cursor: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  /** Adds each commit's message body, capped per commit. */
+  includeBody: Schema.optionalKey(Schema.Boolean),
+});
+export type ReviewCommitHistoryInput = typeof ReviewCommitHistoryInput.Type;
+
+export const ReviewHistoryCommit = Schema.Struct({
+  sha: Schema.String,
+  parents: Schema.Array(Schema.String),
+  subject: Schema.String,
+  body: Schema.optionalKey(Schema.String),
+  authorName: Schema.String,
+  authorEmail: Schema.String,
+  authoredAt: Schema.String,
+  /** Branches and tags at the commit, as `git log --decorate` names them. */
+  refs: Schema.Array(Schema.String),
+  /** The followed file's path in this commit. */
+  path: Schema.optionalKey(Schema.String),
+});
+export type ReviewHistoryCommit = typeof ReviewHistoryCommit.Type;
+
+export const ReviewCommitHistoryResult = Schema.Struct({
+  commits: Schema.Array(ReviewHistoryCommit),
+  nextCursor: Schema.NullOr(Schema.Int),
+});
+export type ReviewCommitHistoryResult = typeof ReviewCommitHistoryResult.Type;
+
+export const ReviewFileAtRefInput = Schema.Struct({
+  cwd: NonBlankString,
+  relativePath: ReviewFilePath,
+  ref: ReviewRevision,
+});
+export type ReviewFileAtRefInput = typeof ReviewFileAtRefInput.Type;
+
+export const ReviewFileAtRefResult = Schema.Struct({
+  relativePath: Schema.String,
+  ref: Schema.String,
+  contents: Schema.String,
+  exists: Schema.Boolean,
+  binary: Schema.Boolean,
+  truncated: Schema.Boolean,
+});
+export type ReviewFileAtRefResult = typeof ReviewFileAtRefResult.Type;
+
+export const ReviewFileBlameInput = Schema.Struct({
+  cwd: NonBlankString,
+  relativePath: ReviewFilePath,
+  /** Blames this revision; the working tree when omitted. */
+  ref: Schema.optionalKey(ReviewRevision),
+});
+export type ReviewFileBlameInput = typeof ReviewFileBlameInput.Type;
+
+export const ReviewBlameCommit = Schema.Struct({
+  /** All zeros for lines not committed yet. */
+  sha: Schema.String,
+  authorName: Schema.String,
+  authorEmail: Schema.String,
+  authoredAt: Schema.String,
+  subject: Schema.String,
+  /** The commit and path this one changed, for blaming further back. */
+  previousSha: Schema.optionalKey(Schema.String),
+  previousPath: Schema.optionalKey(Schema.String),
+});
+export type ReviewBlameCommit = typeof ReviewBlameCommit.Type;
+
+export const ReviewBlameRange = Schema.Struct({
+  startLine: Schema.Int,
+  lineCount: Schema.Int,
+  /** Index into `commits`. */
+  commit: Schema.Int,
+});
+export type ReviewBlameRange = typeof ReviewBlameRange.Type;
+
+export const ReviewFileBlameResult = Schema.Struct({
+  relativePath: Schema.String,
+  commits: Schema.Array(ReviewBlameCommit),
+  ranges: Schema.Array(ReviewBlameRange),
+  /** The file is over the blame limit; ranges is empty. */
+  tooLarge: Schema.Boolean,
+});
+export type ReviewFileBlameResult = typeof ReviewFileBlameResult.Type;

@@ -67,7 +67,11 @@ export async function scanGlibcNeeds(appOutDir: string): Promise<{
           env: { ...process.env, LC_ALL: "C" },
           maxBuffer: 16 * 1024 * 1024,
         });
-        if (stderr.trim()) throw new Error(stderr.trim());
+        const nonDwoStderr = stderr
+          .split("\n")
+          .filter((line) => line.trim() && !line.includes("Unable to load dwo file:"))
+          .join("\n");
+        if (nonDwoStderr) throw new Error(nonDwoStderr);
         const required = parseGlibcNeeds(stdout);
         if (required && compareVersions(required, GLIBC_BUILD_CEILING) > 0) {
           throw new Error(

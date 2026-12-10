@@ -105,14 +105,32 @@ const discoverCudaPath = Effect.fn("LspRegistry.discoverCudaPath")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const candidates = [env.CUDA_HOME?.trim(), env.CUDA_PATH?.trim(), "/usr/local/cuda"].filter(
-    (value): value is string => Boolean(value),
-  );
+  const candidates = [
+    env.CUDA_HOME?.trim(),
+    env.CUDA_PATH?.trim(),
+    "/usr/local/cuda",
+    "/opt/cuda",
+  ].filter((value): value is string => Boolean(value));
 
   for (const candidate of candidates) {
     const header = path.join(candidate, "include", "cuda_runtime.h");
     const exists = yield* fs.exists(header).pipe(Effect.orElseSucceed(() => false));
     if (exists) return candidate;
+  }
+
+  // Scan versioned /usr/local/cuda-* toolkits, newest first.
+  const usrLocalEntries = yield* fs
+    .readDirectory("/usr/local")
+    .pipe(Effect.orElseSucceed(() => [] as string[]));
+  const versionedCuda = usrLocalEntries
+    .filter((name) => /^cuda-\d/u.test(name))
+    .toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const name of versionedCuda) {
+    const root = path.join("/usr/local", name);
+    const header = path.join(root, "include", "cuda_runtime.h");
+    if (yield* fs.exists(header).pipe(Effect.orElseSucceed(() => false))) {
+      return root;
+    }
   }
 
   const pathEntries = (env.PATH ?? "").split(path.sep === "\\" ? ";" : ":").filter(Boolean);
@@ -207,15 +225,91 @@ export const discoverWorkspaceEnvironments = Effect.fn("LspRegistry.discoverWork
   },
 );
 
+const COMMON_INCLUDE_SUBDIRS = [
+  "include",
+  "src",
+  "csrc",
+  "cpp",
+  "cuda",
+  "kernels",
+  "common",
+  "lib",
+] as const;
+
+const THIRD_PARTY_ROOTS = ["third_party", "3rdparty", "deps", "external"] as const;
+
 /**
- * Generates an out-of-tree clangd config stripping nvcc flags clangd rejects and pointing it at
- * the discovered CUDA SDK, leaving the user's repository untouched.
+ * Discovers workspace & Python/PyTorch/CUDA include directories so clangd resolves headers cleanly
+ * even before a project has been compiled or generated compile_commands.json.
+ */
+const discoverExtraCppIncludeDirs = Effect.fn("LspRegistry.discoverExtraCppIncludeDirs")(
+  function* (input: {
+    readonly cwd: string;
+    readonly cudaPath: string | null;
+    readonly pythonInterpreter?: string | undefined;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dirs: string[] = [];
+    const seen = new Set<string>();
+    const addIfDir = Effect.fnUntraced(function* (dir: string) {
+      if (seen.has(dir)) return;
+      const stat = yield* fs.stat(dir).pipe(Effect.option);
+      if (Option.isSome(stat) && stat.value.type === "Directory") {
+        seen.add(dir);
+        dirs.push(dir);
+      }
+    });
+
+    yield* addIfDir(input.cwd);
+    for (const sub of COMMON_INCLUDE_SUBDIRS) {
+      yield* addIfDir(path.join(input.cwd, sub));
+    }
+    for (const rootName of THIRD_PARTY_ROOTS) {
+      const rootDir = path.join(input.cwd, rootName);
+      const children = yield* fs
+        .readDirectory(rootDir)
+        .pipe(Effect.orElseSucceed(() => [] as string[]));
+      for (const child of children.slice(0, 24)) {
+        yield* addIfDir(path.join(rootDir, child, "include"));
+      }
+    }
+    if (input.cudaPath) {
+      yield* addIfDir(path.join(input.cudaPath, "include"));
+      yield* addIfDir(path.join(input.cudaPath, "targets", "x86_64-linux", "include"));
+      yield* addIfDir(path.join(input.cudaPath, "targets", "sbsa-linux", "include"));
+    }
+    if (input.pythonInterpreter) {
+      const envRoot = path.dirname(path.dirname(input.pythonInterpreter));
+      const libDir = path.join(envRoot, "lib");
+      const libEntries = yield* fs
+        .readDirectory(libDir)
+        .pipe(Effect.orElseSucceed(() => [] as string[]));
+      for (const pyVer of libEntries.filter((name) => name.startsWith("python3"))) {
+        const sitePackages = path.join(libDir, pyVer, "site-packages");
+        yield* addIfDir(path.join(sitePackages, "torch", "include"));
+        yield* addIfDir(
+          path.join(sitePackages, "torch", "include", "torch", "csrc", "api", "include"),
+        );
+        yield* addIfDir(path.join(sitePackages, "pybind11", "include"));
+        yield* addIfDir(path.join(envRoot, "include", pyVer));
+      }
+    }
+    return dirs;
+  },
+);
+
+/**
+ * Generates an out-of-tree clangd config stripping nvcc flags clangd rejects, injecting discovered
+ * workspace/CUDA/PyTorch include paths for zero-compile accuracy, and leaving the repo untouched.
  */
 export const ensureManagedClangdConfigDir = Effect.fn("LspRegistry.ensureManagedClangdConfigDir")(
   function* (input: {
     readonly lspRoot: string;
     readonly cwd: string;
     readonly cudaPath: string | null;
+    readonly hasCompileCommands?: boolean;
+    readonly pythonInterpreter?: string | undefined;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -234,22 +328,60 @@ export const ensureManagedClangdConfigDir = Effect.fn("LspRegistry.ensureManaged
     const clangdDir = path.join(xdgConfigHome, "clangd");
     yield* fs.makeDirectory(clangdDir, { recursive: true }).pipe(Effect.ignore);
 
-    const addFlags = input.cudaPath
-      ? [`"--cuda-path=${input.cudaPath}"`, `"-I${input.cudaPath}/include"`]
-      : [];
+    const includeDirs = yield* discoverExtraCppIncludeDirs({
+      cwd: input.cwd,
+      cudaPath: input.cudaPath,
+      pythonInterpreter: input.pythonInterpreter,
+    });
+
+    const addFlags: string[] = [
+      ...(input.hasCompileCommands ? [] : ['"-std=c++17"']),
+      ...(input.cudaPath ? [`"--cuda-path=${input.cudaPath}"`, '"--no-cuda-version-check"'] : []),
+      ...includeDirs.map((dir) => `"-I${dir}"`),
+    ];
     const removeFlags = [
       '"-forward-unknown-to-host-compiler"',
       '"--generate-code*"',
       '"-gencode*"',
+      '"-arch=*"',
+      '"-code=*"',
       '"--options-file*"',
       '"-Xcompiler*"',
+      '"--compiler-options*"',
+      '"--compiler-bindir*"',
+      '"-Xptxas*"',
+      '"--ptxas-options*"',
+      '"-Xcudafe*"',
+      '"-Xnvlink*"',
       '"--expt-relaxed-constexpr"',
+      '"-expt-relaxed-constexpr"',
       '"--expt-extended-lambda"',
+      '"-expt-extended-lambda"',
       '"--extended-lambda"',
+      '"-extended-lambda"',
       '"-ccbin*"',
       '"--diag_suppress*"',
       '"-rdc=*"',
       '"--relocatable-device-code=*"',
+      '"-maxrregcount*"',
+      '"--use_fast_math"',
+      '"-use_fast_math"',
+      '"--allow-unsupported-compiler"',
+      '"-allow-unsupported-compiler"',
+      '"-lineinfo"',
+      '"--generate-line-info"',
+      '"-dlto"',
+      '"-dlink-time-opt"',
+      '"-res-usage"',
+      '"--resource-usage"',
+      '"--threads*"',
+      '"-t*"',
+      '"-MD"',
+      '"-MF*"',
+      '"-MT*"',
+      '"-MQ*"',
+      '"-x"',
+      '"cu"',
     ];
 
     const yamlLines = [
@@ -257,17 +389,15 @@ export const ensureManagedClangdConfigDir = Effect.fn("LspRegistry.ensureManaged
       ...(addFlags.length > 0 ? ["  Add:", ...addFlags.map((flag) => `    - ${flag}`)] : []),
       "  Remove:",
       ...removeFlags.map((flag) => `    - ${flag}`),
-      ...(input.cudaPath
-        ? [
-            "---",
-            "If:",
-            '  PathMatch: ".*\\.cuh?$"',
-            "CompileFlags:",
-            "  Add:",
-            '    - "-xcuda"',
-            '    - "--cuda-gpu-arch=sm_80"',
-          ]
-        : []),
+      "---",
+      "If:",
+      '  PathMatch: ".*\\.cuh?$"',
+      "CompileFlags:",
+      "  Add:",
+      '    - "-xcuda"',
+      '    - "--no-cuda-version-check"',
+      '    - "--cuda-gpu-arch=sm_80"',
+      '    - "-D__CUDACC__"',
       "",
     ];
     yield* fs
@@ -293,7 +423,7 @@ export function buildClangdLaunchSpec(input: {
     "--pch-storage=memory",
     "--header-insertion=never",
     "--completion-style=detailed",
-    `--query-driver=/usr/bin/g++,/usr/bin/clang++,**/nvcc`,
+    "--query-driver=/usr/bin/*g++,/usr/bin/*clang++,/usr/local/cuda*/bin/nvcc,**/g++,**/clang++,**/nvcc",
     `-j=${workers}`,
     ...(input.compileCommandsDir ? [`--compile-commands-dir=${input.compileCommandsDir}`] : []),
   ];

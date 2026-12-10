@@ -361,6 +361,8 @@ const make = Effect.gen(function* () {
               lspRoot: installer.storageRoot,
               cwd: entry.cwd,
               cudaPath: detected.cudaPath ?? null,
+              hasCompileCommands: Boolean(detected.compileCommandsDir),
+              pythonInterpreter: detected.pythonInterpreter,
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),

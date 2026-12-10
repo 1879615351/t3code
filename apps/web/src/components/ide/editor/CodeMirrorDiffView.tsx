@@ -26,6 +26,8 @@ import { ideEditorTheme } from "./theme";
 export interface IdeDiffNavigation {
   readonly next: () => void;
   readonly previous: () => void;
+  readonly revertCurrentChunk: () => boolean;
+  readonly revertAll: () => boolean;
 }
 
 export interface IdeDiffProgress {
@@ -95,16 +97,54 @@ export function CodeMirrorDiffView({ ref, ...props }: CodeMirrorDiffViewProps) {
   );
   const language = ideLanguageForPath(path);
 
-  useImperativeHandle(ref, () => ({
-    next: () => {
-      const view = modifiedViewRef.current;
-      if (view) goToNextChunk(view);
-    },
-    previous: () => {
-      const view = modifiedViewRef.current;
-      if (view) goToPreviousChunk(view);
-    },
-  }));
+  useImperativeHandle(
+    ref,
+    () => ({
+      next: () => {
+        const view = modifiedViewRef.current;
+        if (view) goToNextChunk(view);
+      },
+      previous: () => {
+        const view = modifiedViewRef.current;
+        if (view) goToPreviousChunk(view);
+      },
+      revertCurrentChunk: () => {
+        const view = modifiedViewRef.current;
+        if (!view || !editable) return false;
+        const info = getChunks(view.state);
+        if (!info || info.chunks.length === 0) return false;
+        const head = view.state.selection.main.head;
+        const isSideA = info.side === "a";
+        let chosen = info.chunks[0]!;
+        for (const chunk of info.chunks) {
+          const from = isSideA ? chunk.fromA : chunk.fromB;
+          if (from <= head) chosen = chunk;
+        }
+        const from = isSideA ? chosen.fromA : chosen.fromB;
+        const to = isSideA ? chosen.toA : chosen.toB;
+        const origFrom = isSideA ? chosen.fromB : chosen.fromA;
+        const origTo = isSideA ? chosen.toB : chosen.toA;
+        const replacement = original.slice(origFrom, origTo);
+        view.dispatch({
+          changes: { from, to, insert: replacement },
+          selection: { anchor: from },
+        });
+        return true;
+      },
+      revertAll: () => {
+        const view = modifiedViewRef.current;
+        if (!view || !editable) return false;
+        const currentDoc = view.state.doc.toString();
+        if (currentDoc === original) return false;
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: original },
+          selection: { anchor: 0 },
+        });
+        return true;
+      },
+    }),
+    [editable, original],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the imperative CodeMirror merge view; layout, whitespace mode and the base text rebuild it
   useEffect(() => {

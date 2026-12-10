@@ -13,11 +13,14 @@ import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  CheckIcon,
   Columns2Icon,
   GitCommitHorizontalIcon,
   LockIcon,
   MessageSquareIcon,
+  RotateCcwIcon,
   RowsIcon,
+  Undo2Icon,
   WholeWordIcon,
   XIcon,
 } from "lucide-react";
@@ -1150,6 +1153,59 @@ function IdeDiffTab(props: {
             ? gt`No changes`
             : gt`${{ current: progress.current }} / ${{ total: progress.total }} changes`}
         </span>
+        {editablePath !== null && progress.total > 0 ? (
+          <div className="flex shrink-0 items-center gap-1 border-r border-border/60 pr-1.5">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  onClick={() => navigationRef.current?.next()}
+                />
+              }
+              label={gt`Keep this hunk and jump to next`}
+            >
+              <CheckIcon className="size-3" />
+              <T>Keep</T>
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  onClick={() => {
+                    if (navigationRef.current?.revertCurrentChunk()) {
+                      flushFileSaveSession(saveTarget);
+                      toastManager.add({ type: "info", title: gt`Reverted hunk` });
+                    }
+                  }}
+                />
+              }
+              label={gt`Revert current hunk to base`}
+            >
+              <Undo2Icon className="size-3" />
+              <T>Revert hunk</T>
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="micro"
+                  variant="ghost"
+                  onClick={() => {
+                    if (navigationRef.current?.revertAll()) {
+                      flushFileSaveSession(saveTarget);
+                      toastManager.add({ type: "info", title: gt`Reverted file to base` });
+                    }
+                  }}
+                />
+              }
+              label={gt`Revert all changes in this file`}
+            >
+              <RotateCcwIcon className="size-3" />
+              <T>Revert file</T>
+            </SharedTooltipTrigger>
+          </div>
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button

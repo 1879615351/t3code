@@ -76,7 +76,13 @@ export function parseSshResolveOutput(alias: string, stdout: string): DesktopSsh
 }
 
 export function targetConnectionKey(target: DesktopSshEnvironmentTarget): string {
-  return `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
+  const base = `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
+  const identityFile = target.identityFile?.trim() ?? "";
+  const proxyJump = target.proxyJump?.trim() ?? "";
+  if (identityFile.length === 0 && proxyJump.length === 0) {
+    return base;
+  }
+  return `${base}\u0000${identityFile}\u0000${proxyJump}`;
 }
 
 export const remoteStateKey = Effect.fn("ssh/command.remoteStateKey")(function* (
@@ -113,6 +119,8 @@ export function baseSshArgs(
   target: DesktopSshEnvironmentTarget,
   input?: { readonly batchMode?: "yes" | "no" },
 ): string[] {
+  const identityFile = target.identityFile?.trim() ?? "";
+  const proxyJump = target.proxyJump?.trim() ?? "";
   return [
     "-o",
     `BatchMode=${input?.batchMode ?? "no"}`,
@@ -125,6 +133,8 @@ export function baseSshArgs(
     "-o",
     "RequestTTY=no",
     ...(target.port !== null ? ["-p", String(target.port)] : []),
+    ...(identityFile.length > 0 ? ["-i", identityFile, "-o", "IdentitiesOnly=yes"] : []),
+    ...(proxyJump.length > 0 ? ["-J", proxyJump] : []),
   ];
 }
 

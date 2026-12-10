@@ -167,6 +167,38 @@ function hasUploadArchiveSource(runner: RemoteT3RunnerOptions | undefined): bool
   return Boolean(runner?.uploadArchivePath?.trim() || runner?.uploadArchiveDir?.trim());
 }
 
+function applyTargetRunnerOverrides(
+  baseRunner: RemoteT3RunnerOptions | undefined,
+  target: DesktopSshEnvironmentTarget,
+): RemoteT3RunnerOptions | undefined {
+  const releaseBaseUrl = target.releaseBaseUrl?.trim() || undefined;
+  const uploadArchivePath = target.uploadArchivePath?.trim() || undefined;
+  if (
+    target.remoteInstallMode === undefined &&
+    releaseBaseUrl === undefined &&
+    uploadArchivePath === undefined
+  ) {
+    return baseRunner;
+  }
+  const archiveVersion = baseRunner?.archiveVersion ?? "0.0.0";
+  if (target.remoteInstallMode === "upload" && uploadArchivePath !== undefined) {
+    return {
+      archiveVersion,
+      uploadArchivePath,
+      ...(releaseBaseUrl !== undefined
+        ? { releaseBaseUrl }
+        : baseRunner?.releaseBaseUrl !== undefined
+          ? { releaseBaseUrl: baseRunner.releaseBaseUrl }
+          : {}),
+    };
+  }
+  return {
+    ...baseRunner,
+    ...(releaseBaseUrl !== undefined ? { releaseBaseUrl } : {}),
+    ...(uploadArchivePath !== undefined ? { uploadArchivePath } : {}),
+  };
+}
+
 function sshRunnerLogFields(runner: RemoteT3RunnerOptions | undefined) {
   if (runner?.nodeScriptPath?.trim()) {
     return { runner: "node-script", nodeScriptPath: runner.nodeScriptPath.trim() };
@@ -2566,14 +2598,20 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
+      ...(target.identityFile ? { identityFile: target.identityFile } : {}),
+      ...(target.proxyJump ? { proxyJump: target.proxyJump } : {}),
+      ...(target.remoteInstallMode ? { remoteInstallMode: target.remoteInstallMode } : {}),
+      ...(target.releaseBaseUrl ? { releaseBaseUrl: target.releaseBaseUrl } : {}),
+      ...(target.uploadArchivePath ? { uploadArchivePath: target.uploadArchivePath } : {}),
     };
     const key = targetConnectionKey(resolvedTarget);
     yield* Effect.logDebug("ssh.environment.target.resolved", {
       ...sshTargetLogFields(resolvedTarget),
       key,
     });
-    const runner =
+    const baseRunner =
       options.resolveCliRunner === undefined ? undefined : yield* options.resolveCliRunner;
+    const runner = applyTargetRunnerOverrides(baseRunner, resolvedTarget);
     yield* Effect.logDebug("ssh.environment.runner.resolved", {
       ...sshTargetLogFields(resolvedTarget),
       ...sshRunnerLogFields(runner),
@@ -2647,6 +2685,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
+      ...(target.identityFile ? { identityFile: target.identityFile } : {}),
+      ...(target.proxyJump ? { proxyJump: target.proxyJump } : {}),
+      ...(target.remoteInstallMode ? { remoteInstallMode: target.remoteInstallMode } : {}),
+      ...(target.releaseBaseUrl ? { releaseBaseUrl: target.releaseBaseUrl } : {}),
+      ...(target.uploadArchivePath ? { uploadArchivePath: target.uploadArchivePath } : {}),
     };
     const key = targetConnectionKey(resolvedTarget);
     yield* withTargetLock(

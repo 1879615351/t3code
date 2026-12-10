@@ -1,3 +1,6 @@
+import * as NodeModule from "node:module";
+import * as NodeURL from "node:url";
+
 import { LspError, type LspInstallProgress, type LspServerKey } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -155,15 +158,53 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
     if (!(yield* fs.exists(binaryPath).pipe(Effect.orElseSucceed(() => false)))) {
       return null;
     }
-    const result = yield* runCapture(binaryPath, ["--version"], VERSION_TIMEOUT).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const isJsScript = /\.(?:c|m)?js$/iu.test(binaryPath);
+    const result = yield* runCapture(
+      isJsScript ? process.execPath : binaryPath,
+      isJsScript ? [binaryPath, "--version"] : ["--version"],
+      VERSION_TIMEOUT,
+    ).pipe(Effect.orElseSucceed(() => null));
     if (result === null || result.exitCode !== 0) return null;
     return {
       binaryPath,
       version: extractVersionString(`${result.stdout}\n${result.stderr}`),
     };
   });
+
+  const resolveBuiltinBasedpyright = (): string | null => {
+    try {
+      const require = NodeModule.createRequire(import.meta.url);
+      return require.resolve("basedpyright/langserver.index.js");
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveBundledClangdCandidates = Effect.fn("LspInstaller.resolveBundledClangdCandidates")(
+    function* () {
+      const platform = yield* HostProcess.Platform;
+      const exeName = platform === "win32" ? "clangd.exe" : "clangd";
+      const candidates: string[] = [];
+      const envDir = yield* Config.String("T3CODE_BUNDLED_LSP_DIR").pipe(
+        Config.option,
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((opt) => (opt && opt._tag === "Some" ? opt.value.trim() : "")),
+      );
+      if (envDir) {
+        candidates.push(path.join(envDir, "clangd", "bin", exeName));
+      }
+      const resourcesPath = (process as { readonly resourcesPath?: string }).resourcesPath;
+      if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
+        candidates.push(path.join(resourcesPath, "lsp", "clangd", "bin", exeName));
+      }
+      const moduleDir = path.dirname(NodeURL.fileURLToPath(import.meta.url));
+      candidates.push(
+        path.resolve(moduleDir, "..", "..", "bundled-lsp", "clangd", "bin", exeName),
+        path.resolve(moduleDir, "..", "bundled-lsp", "clangd", "bin", exeName),
+      );
+      return candidates;
+    },
+  );
 
   const findOnPath = Effect.fn("LspInstaller.findOnPath")(function* (names: ReadonlyArray<string>) {
     const platform = yield* HostProcess.Platform;
@@ -204,12 +245,18 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
   const probe: LspInstaller["Service"]["probe"] = Effect.fn("LspInstaller.probe")(
     function* (input) {
       if (input.serverKey === "clangd") {
+        const bundledCandidates = yield* resolveBundledClangdCandidates();
+        for (const candidate of bundledCandidates) {
+          const verified = yield* verifyBinary(candidate);
+          if (verified !== null) return verified;
+        }
         const fromPath = yield* findOnPath(["clangd", "clangd-19", "clangd-18", "clangd-17"]);
         if (fromPath !== null) return fromPath;
         return yield* verifyBinary(managedClangdBin);
       }
 
-      // Python: check managed isolated installs, active interpreter bin dir, then PATH.
+      // Python: prefer active workspace venv if it provides basedpyright, then built-in basedpyright,
+      // then managed isolated installs and PATH.
       const candidates: string[] = [];
       if (input.pythonInterpreter) {
         const envBinDir = path.dirname(input.pythonInterpreter);
@@ -221,9 +268,12 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
       candidates.push(
         path.join(input.cwd, ".venv", "bin", "basedpyright-langserver"),
         path.join(input.cwd, ".venv", "bin", "pyright-langserver"),
-        managedPyrightUvBin,
-        managedPyrightNpmBin,
       );
+      const builtinBasedpyright = resolveBuiltinBasedpyright();
+      if (builtinBasedpyright !== null) {
+        candidates.push(builtinBasedpyright);
+      }
+      candidates.push(managedPyrightUvBin, managedPyrightNpmBin);
       for (const candidate of candidates) {
         const verified = yield* verifyBinary(candidate);
         if (verified !== null) return verified;

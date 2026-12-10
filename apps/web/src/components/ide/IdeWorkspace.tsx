@@ -5,7 +5,8 @@ import type {
   LspServerKey,
 } from "@t3tools/contracts";
 import { isHostPath } from "@t3tools/shared/path";
-import { T, useGT } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, Var } from "gt-react";
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
@@ -16,9 +17,11 @@ import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
   GitCompareArrowsIcon,
+  LaptopIcon,
   ListTreeIcon,
   LockIcon,
   SearchIcon,
+  ServerIcon,
   XIcon,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
@@ -26,7 +29,9 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import FileBrowserPanel from "~/components/files/FileBrowserPanel";
 import { RightPanelResizeHandle } from "~/components/preview/RightPanelResizeHandle";
+import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
@@ -45,6 +50,7 @@ import {
 } from "~/ideWorkspaceStore";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { useEnvironmentPresentation } from "~/state/presentation";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
@@ -178,7 +184,105 @@ function ActivityButton(props: {
   );
 }
 
+function IdeEnvironmentStatusPill(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { presentation } = useEnvironmentPresentation(props.environmentId);
+  const ssh =
+    presentation?.entry.profile._tag === "Some" &&
+    presentation.entry.profile.value._tag === "SshConnectionProfile"
+      ? presentation.entry.profile.value.target
+      : null;
+  const isRemote =
+    ssh !== null ||
+    (presentation !== null && presentation.entry.target._tag !== "PrimaryConnectionTarget");
+  const phase = presentation?.connection.phase ?? "connected";
+  const label = ssh
+    ? `SSH: ${ssh.alias || ssh.hostname}`
+    : isRemote
+      ? (presentation?.entry.target.label ?? gt`Remote`)
+      : gt`Local`;
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              "flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-medium hover:bg-accent",
+              ssh
+                ? "bg-primary/12 text-primary hover:bg-primary/20"
+                : isRemote
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        {isRemote ? <ServerIcon className="size-3" /> : <LaptopIcon className="size-3" />}
+        <span className="max-w-36 truncate">{label}</span>
+        {isRemote ? (
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              phase === "connected"
+                ? "bg-success"
+                : phase === "connecting" || phase === "reconnecting"
+                  ? "bg-warning"
+                  : "bg-destructive",
+            )}
+          />
+        ) : null}
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="start" className="w-72">
+        <div className="space-y-2.5 p-2.5 text-xs">
+          <div className="space-y-0.5">
+            <div className="font-medium text-foreground">{label}</div>
+            <div className="font-mono text-3xs break-all text-muted-foreground">{props.cwd}</div>
+          </div>
+          {ssh ? (
+            <div className="space-y-1 rounded border border-border/60 bg-muted/30 p-2 font-mono text-3xs text-muted-foreground">
+              <div>
+                {ssh.username ? `${ssh.username}@` : ""}
+                {ssh.hostname}
+                {ssh.port ? `:${ssh.port}` : ""}
+              </div>
+              {ssh.proxyJump ? (
+                <div>
+                  <T>
+                    Jump: <Var>{ssh.proxyJump}</Var>
+                  </T>
+                </div>
+              ) : null}
+              {ssh.remoteInstallMode === "upload" ? (
+                <div>
+                  <T>Install channel: Upload local archive</T>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <Button
+            size="micro"
+            variant="outline"
+            className="w-full"
+            onClick={() => void navigate({ to: "/settings" })}
+          >
+            <ServerIcon className="size-3" />
+            <T>Manage SSH &amp; environments</T>
+          </Button>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 function IdeStatusBar(props: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
   readonly activeTab: IdeTabSpec | null;
   readonly lsp: IdeWorkspaceLspState;
 }) {
@@ -190,7 +294,8 @@ function IdeStatusBar(props: {
   const activeLspLanguage = activePath ? lspLanguageForPath(activePath) : null;
 
   return (
-    <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border/60 px-3 text-3xs text-muted-foreground">
+    <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
+      <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"
@@ -806,7 +911,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             onClose={() => setReferencesState(null)}
           />
         ) : null}
-        <IdeStatusBar activeTab={activeTab} lsp={lsp} />
+        <IdeStatusBar environmentId={environmentId} cwd={cwd} activeTab={activeTab} lsp={lsp} />
       </div>
       <IdeQuickOpenDialog
         open={quickOpenState.open}

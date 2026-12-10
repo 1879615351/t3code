@@ -128,6 +128,14 @@ export function AddEnvironmentDialog({
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
+  const [savedBackendSshAdvancedOpen, setSavedBackendSshAdvancedOpen] = useState(false);
+  const [savedBackendSshIdentityFile, setSavedBackendSshIdentityFile] = useState("");
+  const [savedBackendSshProxyJump, setSavedBackendSshProxyJump] = useState("");
+  const [savedBackendSshInstallMode, setSavedBackendSshInstallMode] = useState<"auto" | "upload">(
+    "auto",
+  );
+  const [savedBackendSshReleaseBaseUrl, setSavedBackendSshReleaseBaseUrl] = useState("");
+  const [savedBackendSshUploadArchivePath, setSavedBackendSshUploadArchivePath] = useState("");
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
@@ -170,6 +178,12 @@ export function AddEnvironmentDialog({
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
+      setSavedBackendSshAdvancedOpen(false);
+      setSavedBackendSshIdentityFile("");
+      setSavedBackendSshProxyJump("");
+      setSavedBackendSshInstallMode("auto");
+      setSavedBackendSshReleaseBaseUrl("");
+      setSavedBackendSshUploadArchivePath("");
     }
     onOpenChange(nextOpen);
   };
@@ -210,11 +224,23 @@ export function AddEnvironmentDialog({
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
-        target = parseManualDesktopSshTarget({
+        const parsed = parseManualDesktopSshTarget({
           host: savedBackendSshHost,
           username: savedBackendSshUsername,
           port: savedBackendSshPort,
         });
+        const identityFile = savedBackendSshIdentityFile.trim();
+        const proxyJump = savedBackendSshProxyJump.trim();
+        const releaseBaseUrl = savedBackendSshReleaseBaseUrl.trim();
+        const uploadArchivePath = savedBackendSshUploadArchivePath.trim();
+        target = {
+          ...parsed,
+          ...(identityFile ? { identityFile } : {}),
+          ...(proxyJump ? { proxyJump } : {}),
+          ...(savedBackendSshInstallMode === "upload" ? { remoteInstallMode: "upload" } : {}),
+          ...(releaseBaseUrl ? { releaseBaseUrl } : {}),
+          ...(uploadArchivePath ? { uploadArchivePath } : {}),
+        };
       } catch (error) {
         onErrorChange(formatDesktopSshConnectionError(error));
         return;
@@ -637,6 +663,104 @@ export function AddEnvironmentDialog({
               spellCheck={false}
             />
           </label>
+        </div>
+        <div className="rounded-md border border-border/60 bg-muted/20">
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+            onClick={() => setSavedBackendSshAdvancedOpen((open) => !open)}
+          >
+            <T>Advanced SSH &amp; remote server install</T>
+            <span className="font-mono text-3xs">{savedBackendSshAdvancedOpen ? "−" : "+"}</span>
+          </button>
+          {savedBackendSshAdvancedOpen ? (
+            <div className="space-y-3 border-t border-border/60 px-3 py-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-foreground">
+                    <T>Identity file (-i)</T>
+                  </span>
+                  <Input
+                    value={savedBackendSshIdentityFile}
+                    onChange={(event) => setSavedBackendSshIdentityFile(event.target.value)}
+                    placeholder="~/.ssh/id_ed25519"
+                    disabled={isAddingSavedBackend}
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-foreground">
+                    <T>ProxyJump (-J)</T>
+                  </span>
+                  <Input
+                    value={savedBackendSshProxyJump}
+                    onChange={(event) => setSavedBackendSshProxyJump(event.target.value)}
+                    placeholder="user@bastion"
+                    disabled={isAddingSavedBackend}
+                    spellCheck={false}
+                  />
+                </label>
+              </div>
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-foreground">
+                  <T>Remote t3 server auto-install channel</T>
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isAddingSavedBackend}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs ${
+                      savedBackendSshInstallMode === "auto"
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border/60 text-muted-foreground hover:bg-accent/50"
+                    }`}
+                    onClick={() => setSavedBackendSshInstallMode("auto")}
+                  >
+                    <T>Release / Mirror URL</T>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isAddingSavedBackend}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs ${
+                      savedBackendSshInstallMode === "upload"
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border/60 text-muted-foreground hover:bg-accent/50"
+                    }`}
+                    onClick={() => setSavedBackendSshInstallMode("upload")}
+                  >
+                    <T>Upload local archive</T>
+                  </button>
+                </div>
+              </div>
+              {savedBackendSshInstallMode === "auto" ? (
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-foreground">
+                    <T>Custom mirror URL (optional)</T>
+                  </span>
+                  <Input
+                    value={savedBackendSshReleaseBaseUrl}
+                    onChange={(event) => setSavedBackendSshReleaseBaseUrl(event.target.value)}
+                    placeholder="https://mirror.example.com/t3/releases"
+                    disabled={isAddingSavedBackend}
+                    spellCheck={false}
+                  />
+                </label>
+              ) : (
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-foreground">
+                    <T>Local runtime archive (.tar.gz)</T>
+                  </span>
+                  <Input
+                    value={savedBackendSshUploadArchivePath}
+                    onChange={(event) => setSavedBackendSshUploadArchivePath(event.target.value)}
+                    placeholder="/path/to/t3-linux-x64.tar.gz"
+                    disabled={isAddingSavedBackend}
+                    spellCheck={false}
+                  />
+                </label>
+              )}
+            </div>
+          ) : null}
         </div>
         {error || discoveredSshHostsError ? (
           <Alert variant="error">

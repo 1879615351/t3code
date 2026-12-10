@@ -312,6 +312,13 @@ export function buildBasedpyrightLaunchSpec(input: {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
 } {
+  if (/\.(?:c|m)?js$/iu.test(input.binaryPath)) {
+    return {
+      command: process.execPath,
+      args: [input.binaryPath, "--stdio"],
+      env: { ...input.env },
+    };
+  }
   return {
     command: input.binaryPath,
     args: ["--stdio"],

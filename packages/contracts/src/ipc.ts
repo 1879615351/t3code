@@ -402,11 +402,19 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   bootstrapToken: Schema.optionalKey(Schema.String),
 });
 
+export const DesktopSshRemoteInstallModeSchema = Schema.Literals(["auto", "upload"]);
+export type DesktopSshRemoteInstallMode = typeof DesktopSshRemoteInstallModeSchema.Type;
+
 export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   alias: Schema.String,
   hostname: Schema.String,
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
+  identityFile: Schema.optionalKey(Schema.String),
+  proxyJump: Schema.optionalKey(Schema.String),
+  remoteInstallMode: Schema.optionalKey(DesktopSshRemoteInstallModeSchema),
+  releaseBaseUrl: Schema.optionalKey(Schema.String),
+  uploadArchivePath: Schema.optionalKey(Schema.String),
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 

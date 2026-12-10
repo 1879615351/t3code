@@ -1,0 +1,187 @@
+import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
+import type { Extension, Text } from "@codemirror/state";
+import { EditorView, hoverTooltip, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import type { LspDiagnostic, LspHoverResult, LspPosition, LspRange } from "@t3tools/contracts";
+
+export function lspPositionAt(doc: Text, offset: number): LspPosition {
+  const clamped = Math.max(0, Math.min(offset, doc.length));
+  const line = doc.lineAt(clamped);
+  return {
+    line: line.number - 1,
+    character: clamped - line.from,
+  };
+}
+
+export function lspRangeToOffsets(
+  doc: Text,
+  range: LspRange,
+): { readonly from: number; readonly to: number } {
+  const startLineNum = Math.max(1, Math.min(range.start.line + 1, doc.lines));
+  const endLineNum = Math.max(startLineNum, Math.min(range.end.line + 1, doc.lines));
+  const startLine = doc.line(startLineNum);
+  const endLine = doc.line(endLineNum);
+  const from = Math.min(startLine.to, startLine.from + Math.max(0, range.start.character));
+  const rawTo = Math.min(endLine.to, endLine.from + Math.max(0, range.end.character));
+  const to = Math.max(from, rawTo);
+  return { from, to };
+}
+
+function mapSeverity(severity: LspDiagnostic["severity"]): Diagnostic["severity"] {
+  switch (severity) {
+    case "error":
+      return "error";
+    case "warning":
+      return "warning";
+    case "info":
+      return "info";
+    case "hint":
+      return "hint";
+  }
+}
+
+export function applyLspDiagnostics(
+  view: EditorView,
+  diagnostics: ReadonlyArray<LspDiagnostic>,
+): void {
+  const doc = view.state.doc;
+  const mapped: Diagnostic[] = diagnostics.map((diag) => {
+    const { from, to } = lspRangeToOffsets(doc, diag.range);
+    const source = [diag.source, diag.code].filter(Boolean).join(" ");
+    return {
+      from,
+      to: to > from ? to : Math.min(doc.length, from + 1),
+      severity: mapSeverity(diag.severity),
+      ...(source ? { source } : {}),
+      message: diag.message,
+    };
+  });
+  view.dispatch(setDiagnostics(view.state, mapped));
+}
+
+export interface IdeLspExtensionOptions {
+  readonly enabled: () => boolean;
+  readonly onSyncDocument: (
+    action: "open" | "change" | "close",
+    version: number,
+    text?: string,
+  ) => void;
+  readonly onHover: (position: LspPosition) => Promise<LspHoverResult | null>;
+  readonly onDefinition: (position: LspPosition) => Promise<void>;
+  readonly onReferences: (position: LspPosition) => Promise<void>;
+}
+
+const CHANGE_DEBOUNCE_MS = 150;
+
+export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
+  const syncPlugin = ViewPlugin.fromClass(
+    class {
+      private version = 1;
+      private opened = false;
+      private timer: ReturnType<typeof setTimeout> | null = null;
+
+      constructor(view: EditorView) {
+        if (options.enabled()) {
+          this.opened = true;
+          options.onSyncDocument("open", this.version, view.state.doc.toString());
+        }
+      }
+
+      update(update: ViewUpdate) {
+        if (!options.enabled()) return;
+        if (!this.opened) {
+          this.opened = true;
+          options.onSyncDocument("open", this.version, update.state.doc.toString());
+          return;
+        }
+        if (!update.docChanged) return;
+        if (this.timer !== null) clearTimeout(this.timer);
+        const docText = update.state.doc.toString();
+        this.version += 1;
+        const version = this.version;
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          options.onSyncDocument("change", version, docText);
+        }, CHANGE_DEBOUNCE_MS);
+      }
+
+      destroy() {
+        if (this.timer !== null) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+        if (this.opened) {
+          this.opened = false;
+          options.onSyncDocument("close", this.version);
+        }
+      }
+    },
+  );
+
+  const hover = hoverTooltip(
+    async (view, pos) => {
+      if (!options.enabled()) return null;
+      const position = lspPositionAt(view.state.doc, pos);
+      const result = await options.onHover(position);
+      const contents = result?.contents?.trim();
+      if (!contents) return null;
+      const range = result?.range
+        ? lspRangeToOffsets(view.state.doc, result.range)
+        : { from: pos, to: pos };
+      return {
+        pos: range.from,
+        end: range.to,
+        above: true,
+        create() {
+          const dom = document.createElement("div");
+          dom.className =
+            "max-w-lg max-h-64 overflow-auto rounded-md border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md";
+          const pre = document.createElement("pre");
+          pre.className =
+            "m-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed";
+          pre.textContent = contents;
+          dom.appendChild(pre);
+          return { dom };
+        },
+      };
+    },
+    { hoverTime: 350 },
+  );
+
+  const keys = keymap.of([
+    {
+      key: "F12",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled()) return false;
+        const pos = lspPositionAt(view.state.doc, view.state.selection.main.head);
+        void options.onDefinition(pos);
+        return true;
+      },
+    },
+    {
+      key: "Shift-F12",
+      preventDefault: true,
+      run: (view) => {
+        if (!options.enabled()) return false;
+        const pos = lspPositionAt(view.state.doc, view.state.selection.main.head);
+        void options.onReferences(pos);
+        return true;
+      },
+    },
+  ]);
+
+  const clickNav = EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (!options.enabled()) return false;
+      if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
+      const offset = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (offset === null) return false;
+      event.preventDefault();
+      const pos = lspPositionAt(view.state.doc, offset);
+      void options.onDefinition(pos);
+      return true;
+    },
+  });
+
+  return [lintGutter(), syncPlugin, hover, keys, clickNav];
+}

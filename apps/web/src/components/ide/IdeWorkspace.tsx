@@ -1,10 +1,19 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  LspDiagnosticsEntry,
+  LspLocation,
+  LspServerKey,
+} from "@t3tools/contracts";
 import { isHostPath } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
   FilesIcon,
   GitBranchIcon,
+  GitCommitHorizontalIcon,
   GitCompareArrowsIcon,
+  ListTreeIcon,
   LockIcon,
   SearchIcon,
   XIcon,
@@ -16,11 +25,12 @@ import FileBrowserPanel from "~/components/files/FileBrowserPanel";
 import { RightPanelResizeHandle } from "~/components/preview/RightPanelResizeHandle";
 import { Kbd } from "~/components/ui/kbd";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import type { ComposerThreadTarget } from "~/composerDraftStore";
+import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import {
+  ideDiffTab,
   ideExternalFileTab,
   ideFileTab,
   type IdeRailView,
@@ -35,11 +45,16 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
+import { ideFixDiagnosticsDraft } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
 import { IdeGitPanel } from "./IdeGitPanel";
+import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
+import { IdeOutlinePanel } from "./IdeOutlinePanel";
 import { pathBaseName, shortRef } from "./idePaths";
+import { IdeProblemsPanel } from "./IdeProblemsPanel";
 import { IdeSearchPanel } from "./IdeSearchPanel";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
+import { type IdeWorkspaceLspState, lspLanguageForPath, useIdeWorkspaceLsp } from "./useIdeLsp";
 
 export interface IdeWorkspaceProps {
   readonly environmentId: EnvironmentId;
@@ -129,6 +144,7 @@ function ActivityButton(props: {
   readonly view: IdeRailView;
   readonly active: boolean;
   readonly label: string;
+  readonly badgeCount?: number;
   readonly children: ReactNode;
 }) {
   return (
@@ -139,7 +155,7 @@ function ActivityButton(props: {
           aria-label={props.label}
           aria-pressed={props.active}
           className={cn(
-            "flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4.5",
+            "relative flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4.5",
             props.active && "bg-accent text-foreground",
           )}
           onClick={() => useIdeWorkspaceStore.getState().toggleRailView(props.view)}
@@ -149,21 +165,75 @@ function ActivityButton(props: {
       side="right"
     >
       {props.children}
+      {props.badgeCount && props.badgeCount > 0 ? (
+        <span className="pointer-events-none absolute right-0.5 bottom-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-4xs leading-3.5 font-medium text-destructive-foreground tabular-nums">
+          {props.badgeCount > 99 ? "99+" : props.badgeCount}
+        </span>
+      ) : null}
     </SharedTooltipTrigger>
   );
 }
 
-function IdeStatusBar(props: { readonly activeTab: IdeTabSpec | null }) {
+function IdeStatusBar(props: {
+  readonly activeTab: IdeTabSpec | null;
+  readonly lsp: IdeWorkspaceLspState;
+}) {
   const gt = useGT();
   const cursor = useIdeCursor();
-  const language =
-    props.activeTab === null
-      ? null
-      : IDE_LANGUAGE_LABELS[ideLanguageForPath(tabPath(props.activeTab))];
+  const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
+  const activePath = props.activeTab ? tabPath(props.activeTab) : null;
+  const language = activePath === null ? null : IDE_LANGUAGE_LABELS[ideLanguageForPath(activePath)];
+  const activeLspLanguage = activePath ? lspLanguageForPath(activePath) : null;
+
   return (
     <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border/60 px-3 text-3xs text-muted-foreground">
+      <button
+        type="button"
+        className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"
+        aria-label={gt`Toggle Problems panel`}
+        onClick={() => useIdeWorkspaceStore.getState().toggleRailView("problems")}
+      >
+        <span className="flex items-center gap-0.5">
+          <AlertCircleIcon
+            className={cn("size-3", props.lsp.errorCount > 0 && "text-destructive-foreground")}
+          />
+          {props.lsp.errorCount}
+        </span>
+        <span className="flex items-center gap-0.5">
+          <AlertTriangleIcon
+            className={cn("size-3", props.lsp.warningCount > 0 && "text-warning")}
+          />
+          {props.lsp.warningCount}
+        </span>
+      </button>
       <span className="min-w-0 truncate">{props.activeTab ? tabTitle(props.activeTab) : null}</span>
-      <span className="ml-auto flex shrink-0 items-center gap-3 tabular-nums">
+      <span className="ml-auto flex shrink-0 items-center gap-2.5 tabular-nums">
+        <IdeLspStatusControl
+          activeLanguageId={activeLspLanguage}
+          statusesByServer={props.lsp.statusesByServer}
+          environments={props.lsp.environments}
+          onInstall={(serverKey) => {
+            void props.lsp.installServer(serverKey);
+          }}
+          onRestart={(serverKey, overrides) => {
+            void props.lsp.restartServer(serverKey, overrides);
+          }}
+        />
+        {props.activeTab?.kind === "file" ? (
+          <button
+            type="button"
+            className={cn(
+              "flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-accent",
+              showInlineBlame && "text-foreground",
+            )}
+            aria-label={showInlineBlame ? gt`Hide inline Git blame` : gt`Show inline Git blame`}
+            aria-pressed={showInlineBlame}
+            onClick={() => useIdeWorkspaceStore.getState().toggleInlineBlame()}
+          >
+            <GitCommitHorizontalIcon className="size-3" />
+            <span>{gt`Blame`}</span>
+          </button>
+        ) : null}
         {cursor && props.activeTab ? (
           <span>
             {cursor.selectedCharacters > 0
@@ -211,6 +281,14 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   );
   const railView = useIdeWorkspaceStore((state) => state.railView);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null;
+  const lsp = useIdeWorkspaceLsp(environmentId, cwd);
+  const [dismissedInstallServers, setDismissedInstallServers] = useState<ReadonlySet<LspServerKey>>(
+    () => new Set(),
+  );
+  const [referencesState, setReferencesState] = useState<{
+    readonly title: string;
+    readonly locations: ReadonlyArray<LspLocation>;
+  } | null>(null);
   const [pending, setPending] = useState<{
     readonly key: string;
     readonly paths: ReadonlySet<string>;
@@ -222,6 +300,13 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
       if (isPending) paths.add(relativePath);
       else paths.delete(relativePath);
       return { key: workspaceKey, paths };
+    });
+  });
+  const handleDismissInstallBanner = useStableCallback((serverKey: LspServerKey) => {
+    setDismissedInstallServers((current) => {
+      const next = new Set(current);
+      next.add(serverKey);
+      return next;
     });
   });
   const { width: railWidth, handlers: railResizeHandlers } = useResizableWidth({
@@ -240,6 +325,38 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) =>
     openTab(isHostPath(path) ? ideExternalFileTab(path) : ideFileTab(path), preview, line),
   );
+  const openLocation = useStableCallback((location: LspLocation) =>
+    openTab(
+      location.external ? ideExternalFileTab(location.path) : ideFileTab(location.path),
+      false,
+      location.range.start.line + 1,
+    ),
+  );
+  const showReferences = useStableCallback(
+    (title: string, locations: ReadonlyArray<LspLocation>) => {
+      setReferencesState({ title, locations });
+    },
+  );
+  const openCommitDiff = useStableCallback((relativePath: string, commitSha: string) => {
+    openTab(
+      ideDiffTab(
+        { ref: `${commitSha}^`, path: relativePath },
+        { ref: commitSha, path: relativePath },
+      ),
+      false,
+    );
+  });
+  const fixDiagnosticsWithAgent = useStableCallback((entry: LspDiagnosticsEntry) => {
+    const draft = ideFixDiagnosticsDraft(entry);
+    if (props.onAskInSideChat) {
+      props.onAskInSideChat(draft);
+      return;
+    }
+    const store = useComposerDraftStore.getState();
+    const existing = store.getComposerDraft(props.composerDraftTarget)?.prompt ?? "";
+    store.setPrompt(props.composerDraftTarget, existing ? `${existing}\n\n${draft}` : draft);
+    props.onFocusComposer();
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the thread's file links, which other surfaces open through the panel store, into this editor while it shows
   useEffect(() => {
@@ -263,8 +380,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     sideChatUnavailableReason: props.sideChatUnavailableReason,
     onFocusComposer: props.onFocusComposer,
     onPendingChange: handlePendingChange,
+    lsp,
+    dismissedInstallServers,
+    onDismissInstallBanner: handleDismissInstallBanner,
+    onOpenLocation: openLocation,
+    onShowReferences: showReferences,
+    onOpenCommitDiff: openCommitDiff,
   };
   const activeFilePath = activeTab?.kind === "file" ? activeTab.relativePath : null;
+  const problemCount = lsp.errorCount + lsp.warningCount;
 
   // The top row is the window's title bar: draggable on desktop, clear of a collapsed sidebar's controls.
   const titlebar = cn(
@@ -286,6 +410,17 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
         </ActivityButton>
         <ActivityButton view="git" active={railView === "git"} label={gt`Source control`}>
           <GitBranchIcon />
+        </ActivityButton>
+        <ActivityButton view="outline" active={railView === "outline"} label={gt`Outline`}>
+          <ListTreeIcon />
+        </ActivityButton>
+        <ActivityButton
+          view="problems"
+          active={railView === "problems"}
+          label={gt`Problems`}
+          badgeCount={problemCount}
+        >
+          <AlertTriangleIcon />
         </ActivityButton>
       </nav>
       {railView === null ? null : (
@@ -311,8 +446,12 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
                 props.projectName
               ) : railView === "search" ? (
                 <T>Search</T>
-              ) : (
+              ) : railView === "git" ? (
                 <T>Source control</T>
+              ) : railView === "outline" ? (
+                <T>Outline</T>
+              ) : (
+                <T>Problems</T>
               )}
             </span>
           </div>
@@ -336,7 +475,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
               cwd={cwd}
               onOpenMatch={(path, line, preview) => openTab(ideFileTab(path), preview, line)}
             />
-          ) : (
+          ) : railView === "git" ? (
             <IdeGitPanel
               key={workspaceKey}
               environmentId={environmentId}
@@ -346,6 +485,23 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
               onOpenTab={(spec, preview) => openTab(spec, preview)}
               onAskInSideChat={props.onAskInSideChat}
               onOpenAgentChanges={props.onOpenAgentChanges}
+            />
+          ) : railView === "outline" ? (
+            <IdeOutlinePanel
+              environmentId={environmentId}
+              cwd={cwd}
+              activeFilePath={activeFilePath}
+              onRevealLine={(line) => {
+                if (activeFilePath) openTab(ideFileTab(activeFilePath), false, line);
+              }}
+            />
+          ) : (
+            <IdeProblemsPanel
+              diagnosticsByPath={lsp.diagnosticsByPath}
+              onOpenLocation={(path, external, line) =>
+                openTab(external ? ideExternalFileTab(path) : ideFileTab(path), false, line)
+              }
+              onFixWithAgent={fixDiagnosticsWithAgent}
             />
           )}
           <RightPanelResizeHandle
@@ -448,7 +604,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             <EmptyEditor shortcuts={props.shortcuts} />
           )}
         </div>
-        <IdeStatusBar activeTab={activeTab} />
+        {referencesState ? (
+          <IdeReferencesDrawer
+            title={referencesState.title}
+            locations={referencesState.locations}
+            onSelect={openLocation}
+            onClose={() => setReferencesState(null)}
+          />
+        ) : null}
+        <IdeStatusBar activeTab={activeTab} lsp={lsp} />
       </div>
     </div>
   );

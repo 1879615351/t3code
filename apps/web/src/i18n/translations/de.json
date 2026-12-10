@@ -13022,6 +13022,71 @@
   "1db34dc32033e289": "No commits yet.",
   "c9cae7bac5f42342": "Mehr laden",
   "a7b4765c1fec115d": "This file has no commits yet.",
+  "9c488713e38dbbbd": ["Installing ", ["_gt_1"], "…"],
+  "4db2db3355054c66": ["Click to install ", ["_gt_1"]],
+  "72d30546d80578fd": ["Install ", ["_gt_1"]],
+  "2e4640c173ebc7d5": [
+    "Language intelligence for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " requires",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "e92fededb1d76749": [
+    "Install ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bd90fd96c98e9c6f": "Restart",
+  "187ba3cb7aa49277": "Python interpreter",
+  "d76e02ede3dcfe69": "No Python interpreters discovered.",
+  "1ce328701ba0d324": "Compilation database (compile_commands.json)",
+  "37d3eb9bede7f204": "None found. Using fallback flags.",
+  "4c23bf889a96c224": [
+    "CUDA SDK:",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "0f6136435eef3878": "Filter symbols…",
+  "a77d6e7be45fd0ef": "No symbols reported yet. Make sure the language server is running.",
+  "0b276ca5ced0c410": "No matching symbols.",
+  "89705d60f464d6aa": "Open a C++, CUDA, or Python file to browse its symbol outline.",
+  "475770cb008dc308": "Ask the agent to fix these diagnostics",
+  "b7b4fa31f0a8c670": "No problems detected in open files.",
+  "bae50a65d0e54fe2": "Fix",
+  "a4ceffc68c96f478": [
+    "Ln ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", Col",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "56e766a9b5d80a9e": "Search file contents",
   "add8167a1410648f": "Groß-/Kleinschreibung beachten",
   "461ee89588d5a7df": "Nur ganzes Wort",
@@ -13071,6 +13136,10 @@
   "0c26059ad826d2b5": "Edit…",
   "392f577fc4dc4e94": "Describe the change, then press Enter",
   "cb7fbd5939451ec3": "Side chat unavailable",
+  "bfe87d83229caeba": "No definition found",
+  "9dbf917dfdea46b5": "Definitions",
+  "e960ce15aac00a65": "No references found",
+  "926e7b91c75f13d4": "References",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
   "3177301466bb7018": [["path"], " (read-only)"],
   "83764f25edbbb384": [["path"], " at ", ["ref"], " (read-only)"],
@@ -13087,18 +13156,26 @@
   "0fad082f9c465a65": "Show side by side",
   "894a6d18321276cc": "This file does not exist anymore.",
   "afce267487eabea5": "This is a binary file. Open it from the files panel to preview it.",
+  "31fe56028ff07bc8": "View diff",
+  "968fa489b2c493e0": "Explain",
   "1186d03f55289162": "This file is too large to edit here; it is shown in part, read-only.",
   "6fbdab314be30b31": "This file does not exist.",
   "916258dcd43bcb01": "This is a binary file.",
   "17e0fe510558fa9d": "Binary files cannot be compared here.",
   "33f26ea7b031bbfb": "none",
   "f93922a9de93c2fb": "arbeitet",
+  "1ac91b484ff9d52e": "Toggle Problems panel",
+  "746805034a2074c6": "Hide inline Git blame",
+  "4d59198ade7b0e4a": "Show inline Git blame",
+  "bbc47b0b2774c73c": "Blame",
   "d32cb3f6467246f3": ["Ln ", ["line"], ", Col ", ["column"], " (", ["selected"], " selected)"],
   "eecfa496d4ea5786": ["Ln ", ["line"], ", Col ", ["column"]],
   "fcced688a36cb74a": "IDE views",
   "7d9dcb1a9ba3c611": "Explorer",
   "37f93cf8a394f529": "Suchen",
   "c3b53d05717c10dd": "Versionskontrolle",
+  "9ccd9545e6fd231e": "Outline",
+  "77b7aa6cc8323d47": "Problems",
   "1211f5da587df25f": "IDE side panel",
   "4bae9208d6dde128": "Resize side panel",
   "e7979d3ecdedb7a3": "Open editors",
@@ -13109,6 +13186,8 @@
   "a8a06b667bbbff7a": "Back to chat",
   "d05f56d2129e990b": "Search",
   "9a4d512061499c95": "Source control",
+  "26397f57054a529f": "Outline",
+  "6b30ccaf3ee97998": "Problems",
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",

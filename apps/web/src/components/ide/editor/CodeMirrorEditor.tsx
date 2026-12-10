@@ -32,6 +32,7 @@ interface CodeMirrorEditorProps {
   readonly onSave?: () => void;
   readonly onCursorChange?: (cursor: IdeCursorInfo) => void;
   readonly onRevealHandled?: (requestId: number) => void;
+  readonly onViewChange?: (view: EditorView | null) => void;
 }
 
 export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
@@ -48,6 +49,9 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
   const handleCursor = useStableCallback((cursor: IdeCursorInfo) => props.onCursorChange?.(cursor));
   const handleRevealHandled = useStableCallback((requestId: number) =>
     props.onRevealHandled?.(requestId),
+  );
+  const handleViewChange = useStableCallback((view: EditorView | null) =>
+    props.onViewChange?.(view),
   );
   const language = ideLanguageForPath(path);
 
@@ -89,6 +93,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
       ...(cached ? { scrollTo: cached.scroll } : {}),
     });
     viewRef.current = view;
+    handleViewChange(view);
     syncEditorContents(view, contents);
     handleCursor(cursorInfo(view.state));
     let disposed = false;
@@ -99,6 +104,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
     }
     return () => {
       disposed = true;
+      handleViewChange(null);
       rememberIdeEditor(cacheKey, view);
       view.destroy();
       viewRef.current = null;

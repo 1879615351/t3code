@@ -1,4 +1,4 @@
-import type { ReviewHistoryCommit } from "@t3tools/contracts";
+import type { LspDiagnosticsEntry, ReviewHistoryCommit } from "@t3tools/contracts";
 
 import { nextFileCommentId } from "~/components/files/fileCommentAnnotations";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
@@ -74,4 +74,26 @@ export function ideExplainCommitDraft(
   const body = commit.body?.trim() ? `\n\n${commit.body.trim()}` : "";
   // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt sent to the agent stays in English
   return `Explain commit ${commit.sha.slice(0, 12)} ("${commit.subject}") by ${commit.authorName}: what it changes, why, and anything risky. Run \`git show ${commit.sha.slice(0, 12)}\` for the diff.${body}\n${fileList}\n`;
+}
+
+/** A prompt asking the agent to explain a specific git blame line and commit. */
+export function ideExplainBlameDraft(
+  relativePath: string,
+  line: number,
+  commitSha: string,
+  summary: string,
+): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt sent to the agent stays in English
+  return `Explain commit ${shortSha(commitSha)} ("${summary}") and why it changed \`${relativePath}:${line}\`.\n`;
+}
+
+/** A prompt asking the agent to fix LSP diagnostics in a workspace file. */
+export function ideFixDiagnosticsDraft(entry: LspDiagnosticsEntry): string {
+  const lines = entry.diagnostics.slice(0, 20).map((diag) => {
+    const loc = `L${diag.range.start.line + 1}:${diag.range.start.character + 1}`;
+    const code = diag.code ? ` (${diag.code})` : "";
+    return `- [${diag.severity}] ${loc}${code}: ${diag.message}`;
+  });
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt sent to the agent stays in English
+  return `Fix the following diagnostics in \`${entry.path}\`:\n${lines.join("\n")}\n`;
 }

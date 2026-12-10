@@ -5,7 +5,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
 
 export type IdeMode = "chat" | "ide";
-export type IdeRailView = "explorer" | "search" | "git";
+export type IdeRailView = "explorer" | "search" | "git" | "outline" | "problems";
 export type IdeDiffLayout = "split" | "unified";
 
 /** One side of a diff: a file at a revision, or in the working tree when `ref` is null. */
@@ -52,6 +52,7 @@ interface IdeWorkspaceStore {
   readonly railView: IdeRailView | null;
   readonly diffLayout: IdeDiffLayout;
   readonly diffIgnoreWhitespace: boolean;
+  readonly showInlineBlame: boolean;
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
   /** Not persisted: a reload should not jump the editor again. */
   readonly reveal: IdeRevealRequest | null;
@@ -61,6 +62,7 @@ interface IdeWorkspaceStore {
   readonly showRailView: (view: IdeRailView) => void;
   readonly setDiffLayout: (layout: IdeDiffLayout) => void;
   readonly setDiffIgnoreWhitespace: (ignore: boolean) => void;
+  readonly toggleInlineBlame: () => void;
   readonly openTab: (
     workspaceKey: string,
     spec: IdeTabSpec,
@@ -169,6 +171,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       railView: "explorer",
       diffLayout: "split",
       diffIgnoreWhitespace: false,
+      showInlineBlame: true,
       byWorkspace: {},
       reveal: null,
       toggleMode: () => set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide" })),
@@ -178,6 +181,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       showRailView: (view) => set({ railView: view }),
       setDiffLayout: (diffLayout) => set({ diffLayout }),
       setDiffIgnoreWhitespace: (diffIgnoreWhitespace) => set({ diffIgnoreWhitespace }),
+      toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
       openTab: (workspaceKey, spec, options = {}) =>
         set((state) => {
           const preview = options.preview === true;
@@ -264,11 +268,19 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      partialize: ({ mode, railView, diffLayout, diffIgnoreWhitespace, byWorkspace }) => ({
+      partialize: ({
         mode,
         railView,
         diffLayout,
         diffIgnoreWhitespace,
+        showInlineBlame,
+        byWorkspace,
+      }) => ({
+        mode,
+        railView,
+        diffLayout,
+        diffIgnoreWhitespace,
+        showInlineBlame,
         byWorkspace,
       }),
     },

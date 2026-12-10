@@ -477,18 +477,16 @@ export const startLspProtocolClient = Effect.fn("LspProtocolClient.start")(funct
   // Watch process exit
   const exitFiber = yield* handle.exitCode.pipe(
     Effect.matchEffect({
-      onSuccess: (code) =>
-        Effect.gen(function* () {
-          closed = true;
-          yield* failAllPending(`Language server exited with code ${Number(code)}.`);
-          yield* input.onExit(Number(code));
-        }),
-      onFailure: () =>
-        Effect.gen(function* () {
-          closed = true;
-          yield* failAllPending("Language server exited unexpectedly.");
-          yield* input.onExit(null);
-        }),
+      onSuccess: Effect.fn("LspProtocolClient.onExitSuccess")(function* (code) {
+        closed = true;
+        yield* failAllPending(`Language server exited with code ${Number(code)}.`);
+        yield* input.onExit(Number(code));
+      }),
+      onFailure: Effect.fn("LspProtocolClient.onExitFailure")(function* () {
+        closed = true;
+        yield* failAllPending("Language server exited unexpectedly.");
+        yield* input.onExit(null);
+      }),
     }),
     Effect.forkIn(scope),
   );

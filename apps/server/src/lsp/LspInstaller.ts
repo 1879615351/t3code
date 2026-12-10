@@ -1,5 +1,7 @@
 import { LspError, type LspInstallProgress, type LspServerKey } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -166,7 +168,11 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
   const findOnPath = Effect.fn("LspInstaller.findOnPath")(function* (names: ReadonlyArray<string>) {
     const platform = yield* HostProcess.Platform;
     const sep = platform === "win32" ? ";" : ":";
-    const dirs = (process.env.PATH ?? "").split(sep).filter(Boolean);
+    const pathEnv = yield* Config.String("PATH").pipe(
+      Config.withDefault(""),
+      Effect.orElseSucceed(() => ""),
+    );
+    const dirs = pathEnv.split(sep).filter(Boolean);
     for (const name of names) {
       for (const dir of dirs) {
         const candidate = path.join(dir, name);
@@ -239,7 +245,12 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
 
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
-    const spec = clangdArchiveSpec(platform, arch, process.env.T3CODE_LSP_MIRROR_URL);
+    const mirrorBaseUrl = yield* Config.String("T3CODE_LSP_MIRROR_URL").pipe(
+      Config.option,
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((opt) => (opt && opt._tag === "Some" ? opt.value : undefined)),
+    );
+    const spec = clangdArchiveSpec(platform, arch, mirrorBaseUrl);
     if (spec === null) {
       return yield* new LspError({
         operation: "lsp.install.clangd",
@@ -258,7 +269,8 @@ export const make = Effect.fn("LspInstaller.make")(function* (options: LspInstal
           }),
       ),
     );
-    const stagingDir = path.join(parentDir, `.staging-${Date.now()}`);
+    const now = yield* Clock.currentTimeMillis;
+    const stagingDir = path.join(parentDir, `.staging-${now}`);
     const archivePath = path.join(stagingDir, spec.archiveName);
     const cleanup = fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore);
 

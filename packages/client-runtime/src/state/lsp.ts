@@ -1,0 +1,118 @@
+import {
+  type LspDiagnosticsEntry,
+  type LspServerKey,
+  type LspServerStatus,
+  type LspStreamEvent,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
+import type { Atom } from "effect/reactivity";
+
+import type { EnvironmentRegistry } from "../connection/registry.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+
+export interface LspWorkspaceStreamSnapshot {
+  readonly statusesByServer: Readonly<Partial<Record<LspServerKey, LspServerStatus>>>;
+  readonly diagnosticsByPath: Readonly<Record<string, LspDiagnosticsEntry>>;
+}
+
+const EMPTY_LSP_STREAM_SNAPSHOT: LspWorkspaceStreamSnapshot = {
+  statusesByServer: {},
+  diagnosticsByPath: {},
+};
+
+function applyLspStreamEvent(
+  snapshot: LspWorkspaceStreamSnapshot,
+  event: LspStreamEvent,
+): LspWorkspaceStreamSnapshot {
+  if (event.type === "status") {
+    return {
+      ...snapshot,
+      statusesByServer: {
+        ...snapshot.statusesByServer,
+        [event.status.serverKey]: event.status,
+      },
+    };
+  }
+  const nextDiagnostics = { ...snapshot.diagnosticsByPath };
+  if (event.entry.diagnostics.length === 0) {
+    delete nextDiagnostics[event.entry.path];
+  } else {
+    nextDiagnostics[event.entry.path] = event.entry;
+  }
+  return {
+    ...snapshot,
+    diagnosticsByPath: nextDiagnostics,
+  };
+}
+
+export function createLspEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return {
+    status: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:lsp:status",
+      tag: WS_METHODS.lspStatus,
+      staleTimeMs: 5_000,
+    }),
+    listEnvironments: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:lsp:list-environments",
+      tag: WS_METHODS.lspListEnvironments,
+      staleTimeMs: 30_000,
+      idleTtlMs: 5 * 60_000,
+    }),
+    diagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:lsp:diagnostics",
+      tag: WS_METHODS.lspDiagnostics,
+      staleTimeMs: 5_000,
+    }),
+    documentSymbols: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:lsp:document-symbols",
+      tag: WS_METHODS.lspDocumentSymbols,
+      staleTimeMs: 5_000,
+    }),
+    events: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:lsp:events",
+      tag: WS_METHODS.lspSubscribeEvents,
+      idleTtlMs: 30_000,
+      transform: (stream) =>
+        Stream.scan(stream, () => EMPTY_LSP_STREAM_SNAPSHOT, applyLspStreamEvent),
+    }),
+    ensureServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:ensure-server",
+      tag: WS_METHODS.lspEnsureServer,
+    }),
+    installServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:install-server",
+      tag: WS_METHODS.lspInstallServer,
+    }),
+    restartServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:restart-server",
+      tag: WS_METHODS.lspRestartServer,
+    }),
+    syncDocument: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:sync-document",
+      tag: WS_METHODS.lspSyncDocument,
+    }),
+    definition: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:definition",
+      tag: WS_METHODS.lspDefinition,
+    }),
+    references: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:references",
+      tag: WS_METHODS.lspReferences,
+    }),
+    hover: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:hover",
+      tag: WS_METHODS.lspHover,
+    }),
+    fetchDocumentSymbols: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:fetch-document-symbols",
+      tag: WS_METHODS.lspDocumentSymbols,
+    }),
+  };
+}

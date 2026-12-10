@@ -23,6 +23,7 @@ import {
   type LspSubscribeEventsInput,
   type LspSyncDocumentInput,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -189,8 +190,12 @@ const make = Effect.gen(function* () {
     yield* PubSub.publish(eventsPubSub, { type: "status", status }).pipe(Effect.ignore);
   });
 
-  const getOrCreateEntry = (canonicalCwd: string, serverKey: LspServerKey): ManagedServerEntry => {
+  const getOrCreateEntry = Effect.fn("LspManager.getOrCreateEntry")(function* (
+    canonicalCwd: string,
+    serverKey: LspServerKey,
+  ) {
     const key = entryKey(canonicalCwd, serverKey);
+    const now = yield* Clock.currentTimeMillis;
     let entry = servers.get(key);
     if (!entry) {
       entry = {
@@ -206,15 +211,15 @@ const make = Effect.gen(function* () {
         client: null,
         openDocs: new Set(),
         diagnosticsByUri: new Map(),
-        lastUsedAt: Date.now(),
+        lastUsedAt: now,
         restartTimestamps: [],
         idleFiber: null,
       };
       servers.set(key, entry);
     }
-    entry.lastUsedAt = Date.now();
+    entry.lastUsedAt = now;
     return entry;
-  };
+  });
 
   const cancelIdleTimer = Effect.fn("LspManager.cancelIdleTimer")(function* (
     entry: ManagedServerEntry,
@@ -273,7 +278,10 @@ const make = Effect.gen(function* () {
     probed: LspInstaller.LspProbedBinary,
   ) {
     yield* evictIfOverCapacity(entry.key);
-    const envs = yield* discoverWorkspaceEnvironments(entry.cwd, process.env);
+    const envs = yield* discoverWorkspaceEnvironments(entry.cwd, process.env).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const resolvedPython = entry.pythonInterpreterOverride ?? envs.pythonInterpreters[0]?.path;
     const resolvedCompileCommands = entry.compileCommandsDirOverride ?? envs.compileCommandsDirs[0];
     const detected: LspDetectedEnvironment =
@@ -349,7 +357,7 @@ const make = Effect.gen(function* () {
       onExit: Effect.fn("LspManager.onExit")(function* (code) {
         if (entry.client === null) return; // intentional shutdown
         entry.client = null;
-        const now = Date.now();
+        const now = yield* Clock.currentTimeMillis;
         entry.restartTimestamps = entry.restartTimestamps.filter(
           (ts) => now - ts < RESTART_WINDOW_MS,
         );
@@ -405,7 +413,7 @@ const make = Effect.gen(function* () {
     readonly pythonInterpreter?: string | undefined;
     readonly compileCommandsDir?: string | undefined;
   }) {
-    const entry = getOrCreateEntry(input.canonicalCwd, input.serverKey);
+    const entry = yield* getOrCreateEntry(input.canonicalCwd, input.serverKey);
     return yield* lockFor(entry.key).withPermits(1)(
       Effect.gen(function* () {
         if (input.pythonInterpreter !== undefined) {
@@ -490,7 +498,7 @@ const make = Effect.gen(function* () {
   ) {
     const canonicalCwd = yield* assertWorkspaceBoundCwd(operation, cwd);
     const serverKey = serverKeyForLanguage(languageId);
-    const entry = getOrCreateEntry(canonicalCwd, serverKey);
+    const entry = yield* getOrCreateEntry(canonicalCwd, serverKey);
     if (entry.client === null) {
       yield* ensureByKey({ canonicalCwd, serverKey, allowInstall: false });
     }

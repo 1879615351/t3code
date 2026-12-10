@@ -8,6 +8,7 @@ import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/enviro
 import {
   EnvironmentAuthInvalidError,
   DesktopDiscoveredSshHostSchema,
+  DesktopSshAddPortForwardInputSchema,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
   DesktopSshEnvironmentEnsureInputSchema,
@@ -16,6 +17,7 @@ import {
   DesktopSshHttpBaseUrlInputSchema,
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
+  DesktopSshPortForwardSchema,
   ExecutionEnvironmentDescriptor,
   EnvironmentInternalError,
   EnvironmentOperationForbiddenError,
@@ -35,6 +37,11 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
 import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "../../ssh/DesktopSshPasswordPrompts.ts";
+import {
+  addDesktopSshPortForward,
+  listDesktopSshPortForwards,
+  removeDesktopSshPortForward,
+} from "../../ssh/DesktopSshPortForwards.ts";
 
 const DesktopSshEnvironmentRequestOperation = Schema.Literals([
   "fetch-environment-descriptor",
@@ -239,4 +246,37 @@ export const resolveSshPasswordPrompt = DesktopIpc.makeIpcMethod({
     const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
     yield* prompts.resolve({ requestId, password });
   }),
+});
+
+export const listSshPortForwards = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LIST_SSH_PORT_FORWARDS_CHANNEL,
+  payload: DesktopSshEnvironmentTargetSchema,
+  result: Schema.Array(DesktopSshPortForwardSchema),
+  handler: (target) => Effect.sync(() => [...listDesktopSshPortForwards(target)]),
+});
+
+export const addSshPortForward = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ADD_SSH_PORT_FORWARD_CHANNEL,
+  payload: DesktopSshAddPortForwardInputSchema,
+  result: DesktopSshPortForwardSchema,
+  handler: (input) =>
+    Effect.tryPromise({
+      try: () => addDesktopSshPortForward(input),
+      catch: (cause) =>
+        new DesktopSshEnvironmentRequestError({
+          operation: "fetch-environment-descriptor",
+          cause,
+          sshHttpStatus: null,
+        }),
+    }),
+});
+
+export const removeSshPortForward = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REMOVE_SSH_PORT_FORWARD_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: (id) =>
+    Effect.sync(() => {
+      removeDesktopSshPortForward(id);
+    }),
 });

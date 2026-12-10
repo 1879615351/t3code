@@ -23,13 +23,16 @@ import {
   setTailscaleServeEnabled,
 } from "./methods/serverExposure.ts";
 import {
+  addSshPortForward,
   bootstrapSshBearerSession,
   disconnectSshEnvironment,
   discoverSshHosts,
   ensureSshEnvironment,
   fetchSshEnvironmentDescriptor,
   fetchSshSessionState,
+  listSshPortForwards,
   releaseSshTunnelClaim,
+  removeSshPortForward,
   resolveSshHost,
   resolveSshPasswordPrompt,
 } from "./methods/sshEnvironment.ts";
@@ -148,6 +151,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(discoverSshHosts);
   yield* ipc.handle(resolveSshHost);
   yield* ipc.handle(ensureSshEnvironment);
+  yield* ipc.handle(listSshPortForwards);
+  yield* ipc.handle(addSshPortForward);
+  yield* ipc.handle(removeSshPortForward);
   yield* ipc.handle(disconnectSshEnvironment);
   yield* ipc.handle(releaseSshTunnelClaim);
   yield* ipc.handle(fetchSshEnvironmentDescriptor);

@@ -418,6 +418,25 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
+export const DesktopSshPortForwardSchema = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  targetKey: TrimmedNonEmptyString,
+  localPort: PortSchema,
+  remotePort: PortSchema,
+  remoteHost: TrimmedNonEmptyString,
+  label: Schema.optional(TrimmedNonEmptyString),
+});
+export type DesktopSshPortForward = typeof DesktopSshPortForwardSchema.Type;
+
+export const DesktopSshAddPortForwardInputSchema = Schema.Struct({
+  target: DesktopSshEnvironmentTargetSchema,
+  remotePort: PortSchema,
+  localPort: Schema.optional(PortSchema),
+  remoteHost: Schema.optional(TrimmedNonEmptyString),
+  label: Schema.optional(TrimmedNonEmptyString),
+});
+export type DesktopSshAddPortForwardInput = typeof DesktopSshAddPortForwardInputSchema.Type;
+
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
@@ -1210,6 +1229,11 @@ export interface DesktopBridge {
     target: DesktopSshEnvironmentTarget,
     options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
+  listSshPortForwards?: (
+    target: DesktopSshEnvironmentTarget,
+  ) => Promise<readonly DesktopSshPortForward[]>;
+  addSshPortForward?: (input: DesktopSshAddPortForwardInput) => Promise<DesktopSshPortForward>;
+  removeSshPortForward?: (id: string) => Promise<void>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;

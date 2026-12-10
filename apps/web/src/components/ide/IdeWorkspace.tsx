@@ -71,6 +71,7 @@ import { pathBaseName, shortRef } from "./idePaths";
 import { IdeProblemsPanel } from "./IdeProblemsPanel";
 import { IdeQuickOpenDialog } from "./IdeQuickOpenDialog";
 import { IdeSearchPanel } from "./IdeSearchPanel";
+import { IdeSshPortForwardPopover } from "./IdeSshPortForwardPopover";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
 import { type IdeWorkspaceLspState, lspLanguageForPath, useIdeWorkspaceLsp } from "./useIdeLsp";
 
@@ -328,6 +329,12 @@ function IdeStatusBar(props: {
   const gt = useGT();
   const cursor = useIdeCursor();
   const showInlineBlame = useIdeWorkspaceStore((state) => state.showInlineBlame);
+  const { presentation } = useEnvironmentPresentation(props.environmentId);
+  const sshTarget =
+    presentation?.entry.profile._tag === "Some" &&
+    presentation.entry.profile.value._tag === "SshConnectionProfile"
+      ? presentation.entry.profile.value.target
+      : null;
   const activePath = props.activeTab ? tabPath(props.activeTab) : null;
   const language = activePath === null ? null : IDE_LANGUAGE_LABELS[ideLanguageForPath(activePath)];
   const activeLspLanguage = activePath ? lspLanguageForPath(activePath) : null;
@@ -335,6 +342,7 @@ function IdeStatusBar(props: {
   return (
     <div className="flex h-6 shrink-0 items-center gap-2.5 border-t border-border/60 px-2 text-3xs text-muted-foreground">
       <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
+      {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
       <button
         type="button"
         className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 tabular-nums hover:bg-accent hover:text-foreground"

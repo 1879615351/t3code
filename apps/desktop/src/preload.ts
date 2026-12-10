@@ -214,6 +214,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ...(options === undefined ? {} : { options }),
       }),
     ),
+  listSshPortForwards: (target) =>
+    ipcRenderer.invoke(IpcChannels.LIST_SSH_PORT_FORWARDS_CHANNEL, target),
+  addSshPortForward: (input) => ipcRenderer.invoke(IpcChannels.ADD_SSH_PORT_FORWARD_CHANNEL, input),
+  removeSshPortForward: (id) => ipcRenderer.invoke(IpcChannels.REMOVE_SSH_PORT_FORWARD_CHANNEL, id),
   releaseSshTunnelClaim: (claim) =>
     ipcRenderer.invoke(IpcChannels.RELEASE_SSH_TUNNEL_CLAIM_CHANNEL, claim),
   disconnectSshEnvironment: (target) =>

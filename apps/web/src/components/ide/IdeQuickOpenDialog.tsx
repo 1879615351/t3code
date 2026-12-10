@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, LspLocation, LspWorkspaceSymbol } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { CornerDownLeftIcon, FileCode2Icon, HashIcon, SearchIcon } from "lucide-react";
+import { CodeIcon, CornerDownLeftIcon, FileCode2Icon, HashIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
@@ -10,6 +10,7 @@ import { cn } from "~/lib/utils";
 import { useProjectPathSearch } from "~/state/queries";
 
 import { pathBaseName } from "./idePaths";
+import { runLspWorkspaceSymbols } from "./useIdeLsp";
 
 export interface IdeQuickOpenDialogProps {
   readonly open: boolean;
@@ -20,12 +21,14 @@ export interface IdeQuickOpenDialogProps {
   readonly openTabs: ReadonlyArray<IdeTabSpec>;
   readonly onOpenChange: (open: boolean) => void;
   readonly onOpenFile: (relativePath: string, line?: number) => void;
+  readonly onOpenLocation?: (location: LspLocation) => void;
   readonly onGoToLine: (line: number) => void;
 }
 
 interface ParsedQuickOpenQuery {
-  readonly mode: "line" | "file";
+  readonly mode: "line" | "symbol" | "file";
   readonly fileQuery: string;
+  readonly symbolQuery: string;
   readonly line: number | undefined;
 }
 
@@ -41,7 +44,16 @@ function parseQuickOpenQuery(raw: string): ParsedQuickOpenQuery {
     return {
       mode: "line",
       fileQuery: "",
+      symbolQuery: "",
       line: Number.isFinite(num) && num > 0 ? num : undefined,
+    };
+  }
+  if (trimmed.startsWith("#")) {
+    return {
+      mode: "symbol",
+      fileQuery: "",
+      symbolQuery: trimmed.slice(1).trim(),
+      line: undefined,
     };
   }
   const match = /^(.*?):(\d+)$/u.exec(trimmed);
@@ -50,10 +62,11 @@ function parseQuickOpenQuery(raw: string): ParsedQuickOpenQuery {
     return {
       mode: "file",
       fileQuery: (match[1] ?? "").trim(),
+      symbolQuery: "",
       line: Number.isFinite(num) && num > 0 ? num : undefined,
     };
   }
-  return { mode: "file", fileQuery: trimmed, line: undefined };
+  return { mode: "file", fileQuery: trimmed, symbolQuery: "", line: undefined };
 }
 
 function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
@@ -61,6 +74,11 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState(props.initialQuery ?? "");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [symbolsState, setSymbolsState] = useState<{
+    readonly query: string;
+    readonly loading: boolean;
+    readonly items: ReadonlyArray<LspWorkspaceSymbol>;
+  }>({ query: "", loading: false, items: [] });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM element on mount
   useEffect(() => {
@@ -79,6 +97,28 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
     50,
     { allowEmptyQuery: true },
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounced RPC fetch for workspace/symbol when query starts with '#'
+  useEffect(() => {
+    if (parsed.mode !== "symbol") return;
+    let cancelled = false;
+    const symbolQuery = parsed.symbolQuery;
+    const timer = window.setTimeout(() => {
+      setSymbolsState((current) => ({ ...current, query: symbolQuery, loading: true }));
+      void runLspWorkspaceSymbols({
+        environmentId: props.environmentId,
+        cwd: props.cwd,
+        query: symbolQuery,
+      }).then((items) => {
+        if (cancelled) return;
+        setSymbolsState({ query: symbolQuery, loading: false, items });
+      });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [parsed.mode, parsed.symbolQuery, props.environmentId, props.cwd]);
 
   const openFilePaths = props.openTabs
     .filter((tab): tab is Extract<IdeTabSpec, { kind: "file" }> => tab.kind === "file")
@@ -105,7 +145,8 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
     return result;
   })();
 
-  const clampedIndex = items.length === 0 ? 0 : Math.min(selectedIndex, items.length - 1);
+  const activeListLength = parsed.mode === "symbol" ? symbolsState.items.length : items.length;
+  const clampedIndex = activeListLength === 0 ? 0 : Math.min(selectedIndex, activeListLength - 1);
 
   const submit = (index = clampedIndex) => {
     if (parsed.mode === "line") {
@@ -115,17 +156,34 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
       }
       return;
     }
+    if (parsed.mode === "symbol") {
+      const sym = symbolsState.items[index];
+      if (!sym) return;
+      if (props.onOpenLocation) {
+        props.onOpenLocation(sym.location);
+      } else if (!sym.location.external) {
+        props.onOpenFile(sym.location.path, sym.location.range.start.line + 1);
+      }
+      props.onOpenChange(false);
+      return;
+    }
     const chosen = items[index];
     if (!chosen) return;
     props.onOpenFile(chosen.path, parsed.line);
     props.onOpenChange(false);
   };
 
+  const isBusy =
+    (parsed.mode === "file" && search.isPending) ||
+    (parsed.mode === "symbol" && symbolsState.loading);
+
   return (
     <div className="flex flex-col overflow-hidden">
       <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
         {parsed.mode === "line" ? (
           <HashIcon className="size-4 shrink-0 text-muted-foreground" />
+        ) : parsed.mode === "symbol" ? (
+          <CodeIcon className="size-4 shrink-0 text-muted-foreground" />
         ) : (
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
         )}
@@ -141,12 +199,12 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
             if (event.key === "ArrowDown") {
               event.preventDefault();
               setSelectedIndex((current) =>
-                items.length === 0 ? 0 : (current + 1) % items.length,
+                activeListLength === 0 ? 0 : (current + 1) % activeListLength,
               );
             } else if (event.key === "ArrowUp") {
               event.preventDefault();
               setSelectedIndex((current) =>
-                items.length === 0 ? 0 : (current - 1 + items.length) % items.length,
+                activeListLength === 0 ? 0 : (current - 1 + activeListLength) % activeListLength,
               );
             } else if (event.key === "Enter") {
               event.preventDefault();
@@ -156,10 +214,10 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
               props.onOpenChange(false);
             }
           }}
-          placeholder={gt`Search files by name, or type :line to jump…`}
+          placeholder={gt`Search files, :line to jump, or #symbol across workspace…`}
           className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
-        {search.isPending && parsed.mode === "file" ? <Spinner className="size-3.5" /> : null}
+        {isBusy ? <Spinner className="size-3.5" /> : null}
       </div>
       <div className="max-h-80 overflow-y-auto p-1.5">
         {parsed.mode === "line" ? (
@@ -187,6 +245,50 @@ function IdeQuickOpenBody(props: Omit<IdeQuickOpenDialogProps, "open">) {
               <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
           </div>
+        ) : parsed.mode === "symbol" ? (
+          symbolsState.items.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+              {symbolsState.loading ? (
+                <T>Searching workspace symbols…</T>
+              ) : (
+                <T>No matching workspace symbols. Open a C++, CUDA, or Python file to warm LSP.</T>
+              )}
+            </div>
+          ) : (
+            <ul className="space-y-0.5">
+              {symbolsState.items.map((sym, idx) => {
+                const selected = idx === clampedIndex;
+                return (
+                  <li
+                    key={`${sym.name}:${sym.location.path}:${sym.location.range.start.line}:${sym.location.range.start.character}`}
+                  >
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs",
+                        selected
+                          ? "bg-accent text-foreground"
+                          : "text-foreground/90 hover:bg-accent/60",
+                      )}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => submit(idx)}
+                    >
+                      <CodeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="shrink-0 font-medium">{sym.name}</span>
+                      {sym.containerName ? (
+                        <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                          {sym.containerName}
+                        </span>
+                      ) : null}
+                      <span className="min-w-0 flex-1 truncate text-right font-mono text-3xs text-muted-foreground">
+                        {pathBaseName(sym.location.path)}:{sym.location.range.start.line + 1}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
         ) : items.length === 0 ? (
           <div className="px-3 py-6 text-center text-xs text-muted-foreground">
             {search.isPending ? <T>Searching files…</T> : <T>No matching files.</T>}
@@ -246,6 +348,7 @@ export function IdeQuickOpenDialog(props: IdeQuickOpenDialogProps) {
             openTabs={props.openTabs}
             onOpenChange={props.onOpenChange}
             onOpenFile={props.onOpenFile}
+            {...(props.onOpenLocation ? { onOpenLocation: props.onOpenLocation } : {})}
             onGoToLine={props.onGoToLine}
             {...(props.initialQuery === undefined ? {} : { initialQuery: props.initialQuery })}
           />

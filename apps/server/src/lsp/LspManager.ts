@@ -1,4 +1,6 @@
 import {
+  type LspCompletionItem,
+  type LspCompletionResult,
   type LspDetectedEnvironment,
   type LspDiagnosticsEntry,
   type LspDiagnosticsInput,
@@ -22,6 +24,9 @@ import {
   type LspStreamEvent,
   type LspSubscribeEventsInput,
   type LspSyncDocumentInput,
+  type LspWorkspaceSymbol,
+  type LspWorkspaceSymbolsInput,
+  type LspWorkspaceSymbolsResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -108,6 +113,12 @@ export class LspManager extends Context.Service<
     readonly documentSymbols: (
       input: LspDocumentSymbolsInput,
     ) => Effect.Effect<LspDocumentSymbolsResult, LspError>;
+    readonly completion: (
+      input: LspPositionRequestInput,
+    ) => Effect.Effect<LspCompletionResult, LspError>;
+    readonly workspaceSymbols: (
+      input: LspWorkspaceSymbolsInput,
+    ) => Effect.Effect<LspWorkspaceSymbolsResult, LspError>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -699,6 +710,149 @@ const make = Effect.gen(function* () {
     return { symbols: [...normalizeDocumentSymbols(raw)] };
   });
 
+  const LSP_COMPLETION_KIND_MAP: Readonly<Record<number, string>> = {
+    2: "method",
+    3: "function",
+    4: "constructor",
+    5: "property",
+    6: "variable",
+    7: "class",
+    8: "interface",
+    9: "namespace",
+    10: "property",
+    13: "enum",
+    14: "keyword",
+    15: "text",
+    21: "constant",
+    22: "type",
+  };
+
+  const completion: LspManager["Service"]["completion"] = Effect.fn("LspManager.completion")(
+    function* (input) {
+      const { canonicalCwd, client } = yield* requireReadyClient(
+        "lsp.completion",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return { items: [], isIncomplete: false };
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      const raw = yield* client
+        .request(
+          "textDocument/completion",
+          {
+            textDocument: { uri },
+            position: input.position,
+          },
+          5_000,
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!raw || typeof raw !== "object") return { items: [], isIncomplete: false };
+      const rawItems = Array.isArray(raw)
+        ? raw
+        : Array.isArray((raw as { items?: unknown }).items)
+          ? (raw as { items: unknown[] }).items
+          : [];
+      const isIncomplete =
+        !Array.isArray(raw) && Boolean((raw as { isIncomplete?: unknown }).isIncomplete);
+      const items: LspCompletionItem[] = [];
+      for (const entry of rawItems.slice(0, 60)) {
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry as Record<string, unknown>;
+        const label = typeof rec.label === "string" ? rec.label.trim() : "";
+        if (!label) continue;
+        const kindNum = typeof rec.kind === "number" ? rec.kind : undefined;
+        const detail = typeof rec.detail === "string" ? rec.detail.trim() : undefined;
+        const rawDoc = rec.documentation;
+        const documentation =
+          typeof rawDoc === "string"
+            ? rawDoc
+            : rawDoc &&
+                typeof rawDoc === "object" &&
+                typeof (rawDoc as { value?: unknown }).value === "string"
+              ? (rawDoc as { value: string }).value
+              : undefined;
+        const insertText =
+          typeof rec.insertText === "string" && rec.insertText.length > 0
+            ? rec.insertText.replace(/\$\{\d+:?([^}]*)\}/gu, "$1").replace(/\$\d+/gu, "")
+            : undefined;
+        items.push({
+          label,
+          ...(kindNum !== undefined && LSP_COMPLETION_KIND_MAP[kindNum]
+            ? { kind: LSP_COMPLETION_KIND_MAP[kindNum] }
+            : {}),
+          ...(detail ? { detail } : {}),
+          ...(documentation ? { documentation } : {}),
+          ...(insertText ? { insertText } : {}),
+        });
+      }
+      return { items, isIncomplete };
+    },
+  );
+
+  const workspaceSymbols: LspManager["Service"]["workspaceSymbols"] = Effect.fn(
+    "LspManager.workspaceSymbols",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.workspaceSymbols", input.cwd);
+    const results: LspWorkspaceSymbol[] = [];
+    for (const server of servers.values()) {
+      if (server.cwd !== canonicalCwd || server.client === null) continue;
+      const raw = yield* server.client
+        .request("workspace/symbol", { query: input.query }, 5_000)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!Array.isArray(raw)) continue;
+      for (const entry of raw) {
+        if (results.length >= 60) break;
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry as Record<string, unknown>;
+        const name = typeof rec.name === "string" ? rec.name.trim() : "";
+        const loc = rec.location;
+        if (!name || !loc) continue;
+        const normalized = normalizeLocations(loc, canonicalCwd)[0];
+        if (!normalized) continue;
+        const kindNum = typeof rec.kind === "number" ? rec.kind : 0;
+        const kind =
+          kindNum === 5
+            ? "class"
+            : kindNum === 23
+              ? "struct"
+              : kindNum === 11
+                ? "interface"
+                : kindNum === 6
+                  ? "method"
+                  : kindNum === 9
+                    ? "constructor"
+                    : kindNum === 12
+                      ? "function"
+                      : kindNum === 3
+                        ? "namespace"
+                        : kindNum === 2
+                          ? "module"
+                          : kindNum === 10
+                            ? "enum"
+                            : kindNum === 14
+                              ? "constant"
+                              : kindNum === 8
+                                ? "field"
+                                : kindNum === 7
+                                  ? "property"
+                                  : kindNum === 13
+                                    ? "variable"
+                                    : "other";
+        const containerName =
+          typeof rec.containerName === "string" && rec.containerName.trim()
+            ? rec.containerName.trim()
+            : undefined;
+        results.push({
+          name,
+          kind,
+          ...(containerName ? { containerName } : {}),
+          location: normalized,
+        });
+      }
+    }
+    return { symbols: results };
+  });
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -746,6 +900,8 @@ const make = Effect.gen(function* () {
     references,
     hover,
     documentSymbols,
+    completion,
+    workspaceSymbols,
     diagnostics,
     subscribeEvents,
   });

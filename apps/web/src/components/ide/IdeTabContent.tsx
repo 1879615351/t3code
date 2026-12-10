@@ -64,6 +64,7 @@ import {
   type IdeWorkspaceLspState,
   lspLanguageForPath,
   lspServerKeyForLanguage,
+  runLspCompletion,
   runLspDefinition,
   runLspHover,
   runLspReferences,
@@ -266,6 +267,18 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
     },
   );
 
+  const handleCompletion = useStableCallback(
+    async (position: { line: number; character: number }) => {
+      if (!lspLanguage) return null;
+      return runLspCompletion({
+        environmentId: context.environmentId,
+        cwd: context.cwd,
+        path,
+        languageId: lspLanguage,
+        position,
+      });
+    },
+  );
   const [extension] = useState(() =>
     ideLspExtension({
       enabled: isEnabled,
@@ -273,6 +286,7 @@ function useIdeLspForFile(context: IdeTabContext, path: string, editorView: Edit
       onHover: handleHover,
       onDefinition: handleDefinition,
       onReferences: handleReferences,
+      onCompletion: handleCompletion,
     }),
   );
 

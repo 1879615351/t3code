@@ -114,5 +114,13 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:lsp:fetch-document-symbols",
       tag: WS_METHODS.lspDocumentSymbols,
     }),
+    completion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:completion",
+      tag: WS_METHODS.lspCompletion,
+    }),
+    workspaceSymbols: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:lsp:workspace-symbols",
+      tag: WS_METHODS.lspWorkspaceSymbols,
+    }),
   };
 }

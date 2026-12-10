@@ -191,10 +191,13 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  LspCompletionResult,
   LspDiagnosticsInput,
   LspDiagnosticsResult,
   LspDocumentSymbolsInput,
   LspDocumentSymbolsResult,
+  LspWorkspaceSymbolsInput,
+  LspWorkspaceSymbolsResult,
   LspEnsureServerInput,
   LspError,
   LspHoverResult,
@@ -643,6 +646,8 @@ export const WS_METHODS = {
   lspReferences: "lsp.references",
   lspHover: "lsp.hover",
   lspDocumentSymbols: "lsp.documentSymbols",
+  lspCompletion: "lsp.completion",
+  lspWorkspaceSymbols: "lsp.workspaceSymbols",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2265,6 +2270,18 @@ const WsLspDocumentSymbolsRpc = Rpc.make(WS_METHODS.lspDocumentSymbols, {
   error: Schema.Union([LspError, EnvironmentAuthorizationError]),
 });
 
+const WsLspCompletionRpc = Rpc.make(WS_METHODS.lspCompletion, {
+  payload: LspPositionRequestInput,
+  success: LspCompletionResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspWorkspaceSymbolsRpc = Rpc.make(WS_METHODS.lspWorkspaceSymbols, {
+  payload: LspWorkspaceSymbolsInput,
+  success: LspWorkspaceSymbolsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3095,6 +3112,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsLspReferencesRpc,
   WsLspHoverRpc,
   WsLspDocumentSymbolsRpc,
+  WsLspCompletionRpc,
+  WsLspWorkspaceSymbolsRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

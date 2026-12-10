@@ -13115,7 +13115,7 @@
       "v": "v"
     }
   ],
-  "1b3519ca50256b73": "Search files by name, or type :line to jump…",
+  "9bb566fee036ffc5": "Search files, :line to jump, or #symbol across workspace…",
   "8d31c00f87a9640a": "Open a file first to jump to a line.",
   "bbe3872901ccbe09": [
     "Go to line ",
@@ -13146,6 +13146,8 @@
       }
     }
   ],
+  "d3343ec3effa94e8": "Searching workspace symbols…",
+  "4c3fb0233a9564bd": "No matching workspace symbols. Open a C++, CUDA, or Python file to warm LSP.",
   "db3787bf04336c52": "Searching files…",
   "115c69de3202f664": "Öffnen",
   "8953affdc7463b5f": [

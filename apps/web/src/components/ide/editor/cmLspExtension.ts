@@ -1,7 +1,14 @@
+import { autocompletion, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import type { Extension, Text } from "@codemirror/state";
 import { EditorView, hoverTooltip, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import type { LspDiagnostic, LspHoverResult, LspPosition, LspRange } from "@t3tools/contracts";
+import type {
+  LspCompletionResult,
+  LspDiagnostic,
+  LspHoverResult,
+  LspPosition,
+  LspRange,
+} from "@t3tools/contracts";
 
 export function lspPositionAt(doc: Text, offset: number): LspPosition {
   const clamped = Math.max(0, Math.min(offset, doc.length));
@@ -68,6 +75,7 @@ export interface IdeLspExtensionOptions {
   readonly onHover: (position: LspPosition) => Promise<LspHoverResult | null>;
   readonly onDefinition: (position: LspPosition) => Promise<void>;
   readonly onReferences: (position: LspPosition) => Promise<void>;
+  readonly onCompletion?: (position: LspPosition) => Promise<LspCompletionResult | null>;
 }
 
 const CHANGE_DEBOUNCE_MS = 150;
@@ -228,5 +236,32 @@ export function ideLspExtension(options: IdeLspExtensionOptions): Extension {
     },
   });
 
-  return [lintGutter(), syncPlugin, hover, keys, clickNav];
+  const completionExt = options.onCompletion
+    ? autocompletion({
+        override: [
+          async (context: CompletionContext) => {
+            if (!options.enabled()) return null;
+            const word = context.matchBefore(/[\w$]+/u);
+            if (!word && !context.explicit) return null;
+            const position = lspPositionAt(context.state.doc, context.pos);
+            const result = await options.onCompletion?.(position);
+            if (!result || result.items.length === 0) return null;
+            const mapped: Completion[] = result.items.map((item) => ({
+              label: item.label,
+              ...(item.kind ? { type: item.kind } : {}),
+              ...(item.detail ? { detail: item.detail } : {}),
+              ...(item.documentation ? { info: item.documentation } : {}),
+              ...(item.insertText ? { apply: item.insertText } : {}),
+            }));
+            return {
+              from: word ? word.from : context.pos,
+              options: mapped,
+              validFor: /^[\w$]*$/u,
+            };
+          },
+        ],
+      })
+    : [];
+
+  return [lintGutter(), syncPlugin, hover, keys, clickNav, completionExt];
 }

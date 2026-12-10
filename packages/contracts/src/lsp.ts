@@ -233,6 +233,40 @@ export const LspDiagnosticsResult = Schema.Struct({
 });
 export type LspDiagnosticsResult = typeof LspDiagnosticsResult.Type;
 
+export const LspCompletionItem = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  kind: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
+  documentation: Schema.optional(Schema.String),
+  insertText: Schema.optional(Schema.String),
+});
+export type LspCompletionItem = typeof LspCompletionItem.Type;
+
+export const LspCompletionResult = Schema.Struct({
+  items: Schema.Array(LspCompletionItem),
+  isIncomplete: Schema.Boolean,
+});
+export type LspCompletionResult = typeof LspCompletionResult.Type;
+
+export const LspWorkspaceSymbol = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  kind: LspSymbolKind,
+  containerName: Schema.optional(Schema.String),
+  location: LspLocation,
+});
+export type LspWorkspaceSymbol = typeof LspWorkspaceSymbol.Type;
+
+export const LspWorkspaceSymbolsInput = Schema.Struct({
+  cwd: NonBlankString,
+  query: Schema.String,
+});
+export type LspWorkspaceSymbolsInput = typeof LspWorkspaceSymbolsInput.Type;
+
+export const LspWorkspaceSymbolsResult = Schema.Struct({
+  symbols: Schema.Array(LspWorkspaceSymbol),
+});
+export type LspWorkspaceSymbolsResult = typeof LspWorkspaceSymbolsResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

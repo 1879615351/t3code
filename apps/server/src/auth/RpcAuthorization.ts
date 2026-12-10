@@ -245,6 +245,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.lspReferences]: AuthFilesystemReadScope,
   [WS_METHODS.lspHover]: AuthFilesystemReadScope,
   [WS_METHODS.lspDocumentSymbols]: AuthFilesystemReadScope,
+  [WS_METHODS.lspCompletion]: AuthFilesystemReadScope,
+  [WS_METHODS.lspWorkspaceSymbols]: AuthFilesystemReadScope,
   [WS_METHODS.lspDiagnostics]: AuthFilesystemReadScope,
   [WS_METHODS.lspSubscribeEvents]: AuthFilesystemReadScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,

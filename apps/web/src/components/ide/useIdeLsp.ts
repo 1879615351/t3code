@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type LspCompletionResult,
   type LspDiagnosticsEntry,
   type LspDocumentSymbol,
   type LspHoverResult,
@@ -10,6 +11,7 @@ import {
   type LspServerKey,
   type LspServerStatus,
   type LspSyncDocumentAction,
+  type LspWorkspaceSymbol,
 } from "@t3tools/contracts";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
@@ -262,6 +264,37 @@ export async function runLspDocumentSymbols(input: {
       path: input.path,
       languageId: input.languageId,
     },
+  });
+  return result._tag === "Success" ? result.value.symbols : [];
+}
+
+export async function runLspCompletion(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly path: string;
+  readonly languageId: LspLanguageId;
+  readonly position: LspPosition;
+}): Promise<LspCompletionResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.completion, {
+    environmentId: input.environmentId,
+    input: {
+      cwd: input.cwd,
+      path: input.path,
+      languageId: input.languageId,
+      position: input.position,
+    },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runLspWorkspaceSymbols(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly query: string;
+}): Promise<ReadonlyArray<LspWorkspaceSymbol>> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.workspaceSymbols, {
+    environmentId: input.environmentId,
+    input: { cwd: input.cwd, query: input.query },
   });
   return result._tag === "Success" ? result.value.symbols : [];
 }

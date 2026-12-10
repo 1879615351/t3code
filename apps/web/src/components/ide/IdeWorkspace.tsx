@@ -722,9 +722,15 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-        if (event.key.toLowerCase() === "p") {
+        const lower = event.key.toLowerCase();
+        if (lower === "p") {
           event.preventDefault();
           setQuickOpenState({ open: true, initialQuery: "" });
+          return;
+        }
+        if (lower === "t") {
+          event.preventDefault();
+          setQuickOpenState({ open: true, initialQuery: "#" });
           return;
         }
       }
@@ -1148,6 +1154,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
         openTabs={workspace.tabs}
         onOpenChange={(open) => setQuickOpenState((current) => ({ ...current, open }))}
         onOpenFile={(relativePath, line) => openTab(ideFileTab(relativePath), false, line)}
+        onOpenLocation={openLocation}
         onGoToLine={handleGoToLine}
       />
     </div>

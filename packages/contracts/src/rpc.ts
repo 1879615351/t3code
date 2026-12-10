@@ -191,6 +191,27 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  LspDiagnosticsInput,
+  LspDiagnosticsResult,
+  LspDocumentSymbolsInput,
+  LspDocumentSymbolsResult,
+  LspEnsureServerInput,
+  LspError,
+  LspHoverResult,
+  LspInstallServerInput,
+  LspListEnvironmentsInput,
+  LspListEnvironmentsResult,
+  LspLocationsResult,
+  LspPositionRequestInput,
+  LspRestartServerInput,
+  LspServerStatus,
+  LspStatusInput,
+  LspStatusResult,
+  LspStreamEvent,
+  LspSubscribeEventsInput,
+  LspSyncDocumentInput,
+} from "./lsp.ts";
+import {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
   ReviewCommitHistoryInput,
@@ -600,6 +621,19 @@ export const WS_METHODS = {
   reviewGetCommitHistory: "review.getCommitHistory",
   reviewGetFileAtRef: "review.getFileAtRef",
   reviewGetFileBlame: "review.getFileBlame",
+
+  lspStatus: "lsp.status",
+  lspEnsureServer: "lsp.ensureServer",
+  lspInstallServer: "lsp.installServer",
+  lspRestartServer: "lsp.restartServer",
+  lspListEnvironments: "lsp.listEnvironments",
+  lspSyncDocument: "lsp.syncDocument",
+  lspDefinition: "lsp.definition",
+  lspReferences: "lsp.references",
+  lspHover: "lsp.hover",
+  lspDocumentSymbols: "lsp.documentSymbols",
+  lspDiagnostics: "lsp.diagnostics",
+  lspSubscribeEvents: "lsp.subscribeEvents",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2156,6 +2190,79 @@ const WsReviewGetFileBlameRpc = Rpc.make(WS_METHODS.reviewGetFileBlame, {
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsLspStatusRpc = Rpc.make(WS_METHODS.lspStatus, {
+  payload: LspStatusInput,
+  success: LspStatusResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspEnsureServerRpc = Rpc.make(WS_METHODS.lspEnsureServer, {
+  payload: LspEnsureServerInput,
+  success: LspServerStatus,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspInstallServerRpc = Rpc.make(WS_METHODS.lspInstallServer, {
+  payload: LspInstallServerInput,
+  success: LspServerStatus,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspRestartServerRpc = Rpc.make(WS_METHODS.lspRestartServer, {
+  payload: LspRestartServerInput,
+  success: LspServerStatus,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspListEnvironmentsRpc = Rpc.make(WS_METHODS.lspListEnvironments, {
+  payload: LspListEnvironmentsInput,
+  success: LspListEnvironmentsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspSyncDocumentRpc = Rpc.make(WS_METHODS.lspSyncDocument, {
+  payload: LspSyncDocumentInput,
+  success: Schema.Void,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspDefinitionRpc = Rpc.make(WS_METHODS.lspDefinition, {
+  payload: LspPositionRequestInput,
+  success: LspLocationsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspReferencesRpc = Rpc.make(WS_METHODS.lspReferences, {
+  payload: LspPositionRequestInput,
+  success: LspLocationsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspHoverRpc = Rpc.make(WS_METHODS.lspHover, {
+  payload: LspPositionRequestInput,
+  success: LspHoverResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspDocumentSymbolsRpc = Rpc.make(WS_METHODS.lspDocumentSymbols, {
+  payload: LspDocumentSymbolsInput,
+  success: LspDocumentSymbolsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
+  payload: LspDiagnosticsInput,
+  success: LspDiagnosticsResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsLspSubscribeEventsRpc = Rpc.make(WS_METHODS.lspSubscribeEvents, {
+  payload: LspSubscribeEventsInput,
+  success: LspStreamEvent,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2942,6 +3049,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetCommitHistoryRpc,
   WsReviewGetFileAtRefRpc,
   WsReviewGetFileBlameRpc,
+  WsLspStatusRpc,
+  WsLspEnsureServerRpc,
+  WsLspInstallServerRpc,
+  WsLspRestartServerRpc,
+  WsLspListEnvironmentsRpc,
+  WsLspSyncDocumentRpc,
+  WsLspDefinitionRpc,
+  WsLspReferencesRpc,
+  WsLspHoverRpc,
+  WsLspDocumentSymbolsRpc,
+  WsLspDiagnosticsRpc,
+  WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,

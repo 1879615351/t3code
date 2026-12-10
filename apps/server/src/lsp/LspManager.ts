@@ -1,0 +1,747 @@
+import {
+  type LspDetectedEnvironment,
+  type LspDiagnosticsEntry,
+  type LspDiagnosticsInput,
+  type LspDiagnosticsResult,
+  type LspDocumentSymbolsInput,
+  type LspDocumentSymbolsResult,
+  type LspEnsureServerInput,
+  LspError,
+  type LspHoverResult,
+  type LspInstallServerInput,
+  type LspLanguageId,
+  type LspListEnvironmentsInput,
+  type LspListEnvironmentsResult,
+  type LspLocationsResult,
+  type LspPositionRequestInput,
+  type LspRestartServerInput,
+  type LspServerKey,
+  type LspServerStatus,
+  type LspStatusInput,
+  type LspStatusResult,
+  type LspStreamEvent,
+  type LspSubscribeEventsInput,
+  type LspSyncDocumentInput,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as Digest from "effect/crypto/Digest";
+import { ChildProcessSpawner } from "effect/process";
+
+import * as ServerConfig from "../config.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
+import * as LspInstaller from "./LspInstaller.ts";
+import {
+  type LspProtocolClientHandle,
+  normalizeDocumentSymbols,
+  normalizeHover,
+  normalizeLocations,
+  startLspProtocolClient,
+} from "./LspProtocolClient.ts";
+import {
+  buildBasedpyrightLaunchSpec,
+  buildBasedpyrightWorkspaceSettings,
+  buildClangdLaunchSpec,
+  discoverWorkspaceEnvironments,
+  ensureManagedClangdConfigDir,
+  fileUriToPath,
+  LSP_SERVER_LANGUAGES,
+  lspWireLanguageId,
+  pathToFileUri,
+  serverKeyForLanguage,
+} from "./LspRegistry.ts";
+
+const MAX_ACTIVE_SERVERS = 6;
+const IDLE_SHUTDOWN_MS = 15 * 60 * 1000;
+const MAX_RESTARTS_IN_WINDOW = 2;
+const RESTART_WINDOW_MS = 30_000;
+
+interface ManagedServerEntry {
+  readonly key: string;
+  readonly cwd: string;
+  readonly serverKey: LspServerKey;
+  status: LspServerStatus;
+  client: LspProtocolClientHandle | null;
+  openDocs: Set<string>;
+  diagnosticsByUri: Map<string, LspDiagnosticsEntry>;
+  lastUsedAt: number;
+  restartTimestamps: number[];
+  idleFiber: Fiber.Fiber<void, never> | null;
+  pythonInterpreterOverride?: string | undefined;
+  compileCommandsDirOverride?: string | undefined;
+}
+
+export class LspManager extends Context.Service<
+  LspManager,
+  {
+    readonly status: (input: LspStatusInput) => Effect.Effect<LspStatusResult, LspError>;
+    readonly ensureServer: (
+      input: LspEnsureServerInput,
+    ) => Effect.Effect<LspServerStatus, LspError>;
+    readonly installServer: (
+      input: LspInstallServerInput,
+    ) => Effect.Effect<LspServerStatus, LspError>;
+    readonly restartServer: (
+      input: LspRestartServerInput,
+    ) => Effect.Effect<LspServerStatus, LspError>;
+    readonly listEnvironments: (
+      input: LspListEnvironmentsInput,
+    ) => Effect.Effect<LspListEnvironmentsResult, LspError>;
+    readonly syncDocument: (input: LspSyncDocumentInput) => Effect.Effect<void, LspError>;
+    readonly definition: (
+      input: LspPositionRequestInput,
+    ) => Effect.Effect<LspLocationsResult, LspError>;
+    readonly references: (
+      input: LspPositionRequestInput,
+    ) => Effect.Effect<LspLocationsResult, LspError>;
+    readonly hover: (input: LspPositionRequestInput) => Effect.Effect<LspHoverResult, LspError>;
+    readonly documentSymbols: (
+      input: LspDocumentSymbolsInput,
+    ) => Effect.Effect<LspDocumentSymbolsResult, LspError>;
+    readonly diagnostics: (
+      input: LspDiagnosticsInput,
+    ) => Effect.Effect<LspDiagnosticsResult, LspError>;
+    readonly subscribeEvents: (
+      input: LspSubscribeEventsInput,
+    ) => Stream.Stream<LspStreamEvent, LspError>;
+  }
+>()("t3/lsp/LspManager") {}
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
+  const installer = yield* LspInstaller.LspInstaller;
+
+  const eventsPubSub = yield* PubSub.unbounded<LspStreamEvent>();
+  const servers = new Map<string, ManagedServerEntry>();
+  const serverLocks = new Map<string, Semaphore.Semaphore>();
+
+  const lockFor = (key: string) => {
+    let lock = serverLocks.get(key);
+    if (!lock) {
+      lock = Semaphore.makeUnsafe(1);
+      serverLocks.set(key, lock);
+    }
+    return lock;
+  };
+
+  const canonicalize = Effect.fnUntraced(function* (value: string) {
+    const resolved = path.resolve(value);
+    return yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+  });
+
+  const assertWorkspaceBoundCwd = Effect.fn("LspManager.assertWorkspaceBoundCwd")(function* (
+    operation: string,
+    cwd: string,
+  ) {
+    const [candidate, workspaceRoot] = yield* Effect.all([
+      canonicalize(cwd),
+      canonicalize(config.cwd),
+    ]);
+    if (
+      KnownWorkspaces.isWithinRoot(path, candidate, workspaceRoot) ||
+      (yield* knownWorkspaces.contains(candidate))
+    ) {
+      return candidate;
+    }
+    return yield* new LspError({
+      operation,
+      reason: "LSP workspace cwd must stay within a configured workspace root.",
+    });
+  });
+
+  const entryKey = (canonicalCwd: string, serverKey: LspServerKey) =>
+    `${canonicalCwd}\u0000${serverKey}`;
+
+  const resolveAbsoluteDocPath = (canonicalCwd: string, filePath: string): string =>
+    path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(canonicalCwd, filePath);
+
+  const mapHostPath = (
+    canonicalCwd: string,
+    absolutePath: string,
+  ): { readonly path: string; readonly external: boolean } => {
+    const normalized = path.resolve(absolutePath);
+    if (KnownWorkspaces.isWithinRoot(path, normalized, canonicalCwd)) {
+      const rel = path.relative(canonicalCwd, normalized).replaceAll("\\", "/");
+      return { path: rel || normalized, external: false };
+    }
+    return { path: normalized, external: true };
+  };
+
+  const publishStatus = Effect.fn("LspManager.publishStatus")(function* (
+    entry: ManagedServerEntry,
+    status: LspServerStatus,
+  ) {
+    entry.status = status;
+    yield* PubSub.publish(eventsPubSub, { type: "status", status }).pipe(Effect.ignore);
+  });
+
+  const getOrCreateEntry = (canonicalCwd: string, serverKey: LspServerKey): ManagedServerEntry => {
+    const key = entryKey(canonicalCwd, serverKey);
+    let entry = servers.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        cwd: canonicalCwd,
+        serverKey,
+        status: {
+          cwd: canonicalCwd,
+          serverKey,
+          languages: [...LSP_SERVER_LANGUAGES[serverKey]],
+          phase: "idle",
+        },
+        client: null,
+        openDocs: new Set(),
+        diagnosticsByUri: new Map(),
+        lastUsedAt: Date.now(),
+        restartTimestamps: [],
+        idleFiber: null,
+      };
+      servers.set(key, entry);
+    }
+    entry.lastUsedAt = Date.now();
+    return entry;
+  };
+
+  const cancelIdleTimer = Effect.fn("LspManager.cancelIdleTimer")(function* (
+    entry: ManagedServerEntry,
+  ) {
+    if (entry.idleFiber !== null) {
+      const fiber = entry.idleFiber;
+      entry.idleFiber = null;
+      yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+    }
+  });
+
+  const stopEntry = Effect.fn("LspManager.stopEntry")(function* (entry: ManagedServerEntry) {
+    yield* cancelIdleTimer(entry);
+    const client = entry.client;
+    entry.client = null;
+    entry.openDocs.clear();
+    if (client !== null) {
+      yield* client.shutdown.pipe(Effect.ignore);
+    }
+    yield* publishStatus(entry, {
+      cwd: entry.cwd,
+      serverKey: entry.serverKey,
+      languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+      phase: "idle",
+    });
+  });
+
+  const scheduleIdleShutdown = Effect.fn("LspManager.scheduleIdleShutdown")(function* (
+    entry: ManagedServerEntry,
+  ) {
+    yield* cancelIdleTimer(entry);
+    if (entry.openDocs.size > 0 || entry.client === null) return;
+    entry.idleFiber = yield* Effect.sleep(Duration.millis(IDLE_SHUTDOWN_MS)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => (entry.openDocs.size === 0 ? stopEntry(entry) : Effect.void)),
+      ),
+      Effect.forkDetach,
+    );
+  });
+
+  const evictIfOverCapacity = Effect.fn("LspManager.evictIfOverCapacity")(function* (
+    excludeKey: string,
+  ) {
+    const running = Array.from(servers.values())
+      .filter((item) => item.client !== null && item.key !== excludeKey)
+      .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+    while (running.length >= MAX_ACTIVE_SERVERS) {
+      const oldest = running.shift();
+      if (!oldest) break;
+      yield* stopEntry(oldest);
+    }
+  });
+
+  const launchWithBinary = Effect.fn("LspManager.launchWithBinary")(function* (
+    entry: ManagedServerEntry,
+    probed: LspInstaller.LspProbedBinary,
+  ) {
+    yield* evictIfOverCapacity(entry.key);
+    const envs = yield* discoverWorkspaceEnvironments(entry.cwd, process.env);
+    const resolvedPython = entry.pythonInterpreterOverride ?? envs.pythonInterpreters[0]?.path;
+    const resolvedCompileCommands = entry.compileCommandsDirOverride ?? envs.compileCommandsDirs[0];
+    const detected: LspDetectedEnvironment =
+      entry.serverKey === "basedpyright"
+        ? resolvedPython
+          ? { pythonInterpreter: resolvedPython }
+          : {}
+        : {
+            ...(resolvedCompileCommands ? { compileCommandsDir: resolvedCompileCommands } : {}),
+            ...(envs.cudaPath ? { cudaPath: envs.cudaPath } : {}),
+          };
+
+    yield* publishStatus(entry, {
+      cwd: entry.cwd,
+      serverKey: entry.serverKey,
+      languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+      phase: "starting",
+      binaryPath: probed.binaryPath,
+      ...(probed.version ? { version: probed.version } : {}),
+      detectedEnvironment: detected,
+    });
+
+    const launchSpec =
+      entry.serverKey === "clangd"
+        ? buildClangdLaunchSpec({
+            binaryPath: probed.binaryPath,
+            compileCommandsDir: detected.compileCommandsDir ?? null,
+            xdgConfigHome: yield* ensureManagedClangdConfigDir({
+              lspRoot: installer.storageRoot,
+              cwd: entry.cwd,
+              cudaPath: detected.cudaPath ?? null,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(Digest.Digest, digest),
+            ),
+            env: process.env,
+          })
+        : buildBasedpyrightLaunchSpec({
+            binaryPath: probed.binaryPath,
+            env: process.env,
+          });
+
+    const workspaceSettings =
+      entry.serverKey === "basedpyright" ? buildBasedpyrightWorkspaceSettings(detected) : undefined;
+
+    const client = yield* startLspProtocolClient({
+      command: launchSpec.command,
+      args: launchSpec.args,
+      cwd: entry.cwd,
+      env: launchSpec.env,
+      rootUri: pathToFileUri(entry.cwd),
+      ...(workspaceSettings === undefined ? {} : { workspaceSettings }),
+      onDiagnostics: Effect.fn("LspManager.onDiagnostics")(function* (event) {
+        const fsPath = fileUriToPath(event.uri);
+        if (!fsPath) return;
+        const mapped = mapHostPath(entry.cwd, fsPath);
+        const diagEntry: LspDiagnosticsEntry = {
+          cwd: entry.cwd,
+          path: mapped.path,
+          external: mapped.external,
+          diagnostics: event.diagnostics,
+        };
+        if (event.diagnostics.length === 0) {
+          entry.diagnosticsByUri.delete(event.uri);
+        } else {
+          entry.diagnosticsByUri.set(event.uri, diagEntry);
+        }
+        yield* PubSub.publish(eventsPubSub, { type: "diagnostics", entry: diagEntry }).pipe(
+          Effect.ignore,
+        );
+      }),
+      onExit: Effect.fn("LspManager.onExit")(function* (code) {
+        if (entry.client === null) return; // intentional shutdown
+        entry.client = null;
+        const now = Date.now();
+        entry.restartTimestamps = entry.restartTimestamps.filter(
+          (ts) => now - ts < RESTART_WINDOW_MS,
+        );
+        if (entry.restartTimestamps.length < MAX_RESTARTS_IN_WINDOW) {
+          entry.restartTimestamps.push(now);
+          yield* publishStatus(entry, {
+            ...entry.status,
+            phase: "degraded",
+            errorMessage: `Language server exited (${code ?? "signal"}).`,
+          });
+        } else {
+          yield* publishStatus(entry, {
+            ...entry.status,
+            phase: "failed",
+            errorMessage: `Language server crashed repeatedly (${code ?? "signal"}). Click restart to retry.`,
+          });
+        }
+      }),
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.tapError((error) =>
+        publishStatus(entry, {
+          cwd: entry.cwd,
+          serverKey: entry.serverKey,
+          languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+          phase: "failed",
+          binaryPath: probed.binaryPath,
+          ...(probed.version ? { version: probed.version } : {}),
+          detectedEnvironment: detected,
+          errorMessage: error.reason,
+        }),
+      ),
+    );
+
+    entry.client = client;
+    yield* publishStatus(entry, {
+      cwd: entry.cwd,
+      serverKey: entry.serverKey,
+      languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+      phase: "ready",
+      binaryPath: probed.binaryPath,
+      ...(probed.version ? { version: probed.version } : {}),
+      detectedEnvironment: detected,
+    });
+    return entry.status;
+  });
+
+  const ensureByKey = Effect.fn("LspManager.ensureByKey")(function* (input: {
+    readonly canonicalCwd: string;
+    readonly serverKey: LspServerKey;
+    readonly allowInstall: boolean;
+    readonly forceRestart?: boolean;
+    readonly pythonInterpreter?: string | undefined;
+    readonly compileCommandsDir?: string | undefined;
+  }) {
+    const entry = getOrCreateEntry(input.canonicalCwd, input.serverKey);
+    return yield* lockFor(entry.key).withPermits(1)(
+      Effect.gen(function* () {
+        if (input.pythonInterpreter !== undefined) {
+          entry.pythonInterpreterOverride = input.pythonInterpreter;
+        }
+        if (input.compileCommandsDir !== undefined) {
+          entry.compileCommandsDirOverride = input.compileCommandsDir;
+        }
+        if (input.forceRestart && entry.client !== null) {
+          yield* stopEntry(entry);
+        }
+        if (entry.client !== null && entry.status.phase === "ready") {
+          return entry.status;
+        }
+
+        yield* publishStatus(entry, {
+          cwd: entry.cwd,
+          serverKey: entry.serverKey,
+          languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+          phase: "probing",
+        });
+
+        let probed = yield* installer.probe({
+          serverKey: entry.serverKey,
+          cwd: entry.cwd,
+          pythonInterpreter: entry.pythonInterpreterOverride,
+        });
+
+        if (probed === null) {
+          if (!input.allowInstall) {
+            yield* publishStatus(entry, {
+              cwd: entry.cwd,
+              serverKey: entry.serverKey,
+              languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+              phase: "needs_install",
+              installHint: installer.installHint(entry.serverKey),
+            });
+            return entry.status;
+          }
+          yield* publishStatus(entry, {
+            cwd: entry.cwd,
+            serverKey: entry.serverKey,
+            languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+            phase: "installing",
+            installProgress: { stage: "downloading", message: "Starting installation…" },
+          });
+          probed = yield* installer
+            .install({
+              serverKey: entry.serverKey,
+              onProgress: (progress) =>
+                publishStatus(entry, {
+                  cwd: entry.cwd,
+                  serverKey: entry.serverKey,
+                  languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+                  phase: "installing",
+                  installProgress: progress,
+                }),
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                publishStatus(entry, {
+                  cwd: entry.cwd,
+                  serverKey: entry.serverKey,
+                  languages: [...LSP_SERVER_LANGUAGES[entry.serverKey]],
+                  phase: "failed",
+                  installHint: installer.installHint(entry.serverKey),
+                  errorMessage: error.reason,
+                }),
+              ),
+            );
+        }
+
+        return yield* launchWithBinary(entry, probed);
+      }),
+    );
+  });
+
+  const requireReadyClient = Effect.fn("LspManager.requireReadyClient")(function* (
+    operation: string,
+    cwd: string,
+    languageId: LspLanguageId,
+  ) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd(operation, cwd);
+    const serverKey = serverKeyForLanguage(languageId);
+    const entry = getOrCreateEntry(canonicalCwd, serverKey);
+    if (entry.client === null) {
+      yield* ensureByKey({ canonicalCwd, serverKey, allowInstall: false });
+    }
+    return { canonicalCwd, entry, client: entry.client };
+  });
+
+  // Clean up every running language server when the server scope closes.
+  yield* Scope.addFinalizer(
+    yield* Scope.Scope,
+    Effect.forEach(Array.from(servers.values()), (entry) => stopEntry(entry), { discard: true }),
+  );
+
+  const status: LspManager["Service"]["status"] = Effect.fn("LspManager.status")(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.status", input.cwd);
+    const statuses = (["clangd", "basedpyright"] as const).map(
+      (serverKey) =>
+        servers.get(entryKey(canonicalCwd, serverKey))?.status ?? {
+          cwd: canonicalCwd,
+          serverKey,
+          languages: [...LSP_SERVER_LANGUAGES[serverKey]],
+          phase: "idle" as const,
+        },
+    );
+    return { statuses };
+  });
+
+  const ensureServer: LspManager["Service"]["ensureServer"] = Effect.fn("LspManager.ensureServer")(
+    function* (input) {
+      const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.ensureServer", input.cwd);
+      return yield* ensureByKey({
+        canonicalCwd,
+        serverKey: serverKeyForLanguage(input.languageId),
+        allowInstall: false,
+        pythonInterpreter: input.pythonInterpreter,
+        compileCommandsDir: input.compileCommandsDir,
+      });
+    },
+  );
+
+  const installServer: LspManager["Service"]["installServer"] = Effect.fn(
+    "LspManager.installServer",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.installServer", input.cwd);
+    return yield* ensureByKey({
+      canonicalCwd,
+      serverKey: input.serverKey,
+      allowInstall: true,
+      pythonInterpreter: input.pythonInterpreter,
+      compileCommandsDir: input.compileCommandsDir,
+    });
+  });
+
+  const restartServer: LspManager["Service"]["restartServer"] = Effect.fn(
+    "LspManager.restartServer",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.restartServer", input.cwd);
+    return yield* ensureByKey({
+      canonicalCwd,
+      serverKey: input.serverKey,
+      allowInstall: false,
+      forceRestart: true,
+      pythonInterpreter: input.pythonInterpreter,
+      compileCommandsDir: input.compileCommandsDir,
+    });
+  });
+
+  const listEnvironments: LspManager["Service"]["listEnvironments"] = Effect.fn(
+    "LspManager.listEnvironments",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.listEnvironments", input.cwd);
+    return yield* discoverWorkspaceEnvironments(canonicalCwd, process.env).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+  });
+
+  const syncDocument: LspManager["Service"]["syncDocument"] = Effect.fn("LspManager.syncDocument")(
+    function* (input) {
+      const { canonicalCwd, entry, client } = yield* requireReadyClient(
+        "lsp.syncDocument",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return;
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      if (input.action === "open") {
+        yield* cancelIdleTimer(entry);
+        entry.openDocs.add(uri);
+        yield* client.notify("textDocument/didOpen", {
+          textDocument: {
+            uri,
+            languageId: lspWireLanguageId(input.languageId),
+            version: input.version,
+            text: input.text ?? "",
+          },
+        });
+      } else if (input.action === "change") {
+        if (!entry.openDocs.has(uri)) {
+          entry.openDocs.add(uri);
+          yield* client.notify("textDocument/didOpen", {
+            textDocument: {
+              uri,
+              languageId: lspWireLanguageId(input.languageId),
+              version: input.version,
+              text: input.text ?? "",
+            },
+          });
+        } else {
+          yield* client.notify("textDocument/didChange", {
+            textDocument: { uri, version: input.version },
+            contentChanges: [{ text: input.text ?? "" }],
+          });
+        }
+      } else if (input.action === "save") {
+        yield* client.notify("textDocument/didSave", {
+          textDocument: { uri },
+          ...(input.text === undefined ? {} : { text: input.text }),
+        });
+      } else if (input.action === "close") {
+        entry.openDocs.delete(uri);
+        yield* client.notify("textDocument/didClose", { textDocument: { uri } });
+        yield* scheduleIdleShutdown(entry);
+      }
+    },
+  );
+
+  const definition: LspManager["Service"]["definition"] = Effect.fn("LspManager.definition")(
+    function* (input) {
+      const { canonicalCwd, client } = yield* requireReadyClient(
+        "lsp.definition",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return { locations: [] };
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      const raw = yield* client.request("textDocument/definition", {
+        textDocument: { uri },
+        position: input.position,
+      });
+      const normalized = normalizeLocations(raw, (abs) => mapHostPath(canonicalCwd, abs));
+      return {
+        locations: [...normalized.locations],
+        ...(normalized.truncated ? { truncated: true } : {}),
+      };
+    },
+  );
+
+  const references: LspManager["Service"]["references"] = Effect.fn("LspManager.references")(
+    function* (input) {
+      const { canonicalCwd, client } = yield* requireReadyClient(
+        "lsp.references",
+        input.cwd,
+        input.languageId,
+      );
+      if (client === null) return { locations: [] };
+      const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+      const raw = yield* client.request("textDocument/references", {
+        textDocument: { uri },
+        position: input.position,
+        context: { includeDeclaration: true },
+      });
+      const normalized = normalizeLocations(raw, (abs) => mapHostPath(canonicalCwd, abs));
+      return {
+        locations: [...normalized.locations],
+        ...(normalized.truncated ? { truncated: true } : {}),
+      };
+    },
+  );
+
+  const hover: LspManager["Service"]["hover"] = Effect.fn("LspManager.hover")(function* (input) {
+    const { canonicalCwd, client } = yield* requireReadyClient(
+      "lsp.hover",
+      input.cwd,
+      input.languageId,
+    );
+    if (client === null) return { contents: null };
+    const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+    const raw = yield* client.request("textDocument/hover", {
+      textDocument: { uri },
+      position: input.position,
+    });
+    return normalizeHover(raw);
+  });
+
+  const documentSymbols: LspManager["Service"]["documentSymbols"] = Effect.fn(
+    "LspManager.documentSymbols",
+  )(function* (input) {
+    const { canonicalCwd, client } = yield* requireReadyClient(
+      "lsp.documentSymbols",
+      input.cwd,
+      input.languageId,
+    );
+    if (client === null) return { symbols: [] };
+    const uri = pathToFileUri(resolveAbsoluteDocPath(canonicalCwd, input.path));
+    const raw = yield* client.request("textDocument/documentSymbol", {
+      textDocument: { uri },
+    });
+    return { symbols: [...normalizeDocumentSymbols(raw)] };
+  });
+
+  const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
+    function* (input) {
+      const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
+      const entries: LspDiagnosticsEntry[] = [];
+      for (const server of servers.values()) {
+        if (server.cwd !== canonicalCwd) continue;
+        for (const diag of server.diagnosticsByUri.values()) {
+          if (input.path !== undefined && diag.path !== input.path) continue;
+          entries.push(diag);
+        }
+      }
+      return { entries };
+    },
+  );
+
+  const subscribeEvents: LspManager["Service"]["subscribeEvents"] = (input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.subscribeEvents", input.cwd);
+        const initialStatuses = (yield* status({ cwd: canonicalCwd })).statuses.map(
+          (item): LspStreamEvent => ({ type: "status", status: item }),
+        );
+        const initialDiags = (yield* diagnostics({ cwd: canonicalCwd })).entries.map(
+          (entry): LspStreamEvent => ({ type: "diagnostics", entry }),
+        );
+        const live = Stream.fromPubSub(eventsPubSub).pipe(
+          Stream.filter((event) =>
+            event.type === "status"
+              ? event.status.cwd === canonicalCwd
+              : event.entry.cwd === canonicalCwd,
+          ),
+        );
+        return Stream.concat(Stream.fromIterable([...initialStatuses, ...initialDiags]), live);
+      }),
+    );
+
+  return LspManager.of({
+    status,
+    ensureServer,
+    installServer,
+    restartServer,
+    listEnvironments,
+    syncDocument,
+    definition,
+    references,
+    hover,
+    documentSymbols,
+    diagnostics,
+    subscribeEvents,
+  });
+});
+
+export const layerWithoutDependencies = Layer.effect(LspManager, make);
+export const layer = layerWithoutDependencies.pipe(Layer.provide(LspInstaller.layer));

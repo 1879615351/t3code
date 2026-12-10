@@ -276,6 +276,7 @@ import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
+import * as LspManager from "./lsp/LspManager.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -2124,6 +2125,7 @@ export const layerWsRpc = (
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
+      const lsp = yield* LspManager.LspManager;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
@@ -4331,6 +4333,18 @@ export const layerWsRpc = (
         [WS_METHODS.reviewGetCommitHistory]: (input) => review.getCommitHistory(input),
         [WS_METHODS.reviewGetFileAtRef]: (input) => review.getFileAtRef(input),
         [WS_METHODS.reviewGetFileBlame]: (input) => review.getFileBlame(input),
+        [WS_METHODS.lspStatus]: (input) => lsp.status(input),
+        [WS_METHODS.lspEnsureServer]: (input) => lsp.ensureServer(input),
+        [WS_METHODS.lspInstallServer]: (input) => lsp.installServer(input),
+        [WS_METHODS.lspRestartServer]: (input) => lsp.restartServer(input),
+        [WS_METHODS.lspListEnvironments]: (input) => lsp.listEnvironments(input),
+        [WS_METHODS.lspSyncDocument]: (input) => lsp.syncDocument(input),
+        [WS_METHODS.lspDefinition]: (input) => lsp.definition(input),
+        [WS_METHODS.lspReferences]: (input) => lsp.references(input),
+        [WS_METHODS.lspHover]: (input) => lsp.hover(input),
+        [WS_METHODS.lspDocumentSymbols]: (input) => lsp.documentSymbols(input),
+        [WS_METHODS.lspDiagnostics]: (input) => lsp.diagnostics(input),
+        [WS_METHODS.lspSubscribeEvents]: (input) => lsp.subscribeEvents(input),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>

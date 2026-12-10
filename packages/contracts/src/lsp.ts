@@ -1,0 +1,261 @@
+import * as Schema from "effect/Schema";
+import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const LspLanguageId = Schema.Literals(["cpp", "cuda", "python"]);
+export type LspLanguageId = typeof LspLanguageId.Type;
+
+export const LspServerKey = Schema.Literals(["clangd", "basedpyright"]);
+export type LspServerKey = typeof LspServerKey.Type;
+
+export const LspServerPhase = Schema.Literals([
+  "idle",
+  "probing",
+  "needs_install",
+  "installing",
+  "starting",
+  "ready",
+  "degraded",
+  "unavailable",
+  "failed",
+]);
+export type LspServerPhase = typeof LspServerPhase.Type;
+
+export const LspPosition = Schema.Struct({
+  line: NonNegativeInt,
+  character: NonNegativeInt,
+});
+export type LspPosition = typeof LspPosition.Type;
+
+export const LspRange = Schema.Struct({
+  start: LspPosition,
+  end: LspPosition,
+});
+export type LspRange = typeof LspRange.Type;
+
+export const LspLocation = Schema.Struct({
+  /** Workspace-relative path when `external` is false; absolute host path when `external` is true. */
+  path: TrimmedNonEmptyString,
+  external: Schema.Boolean,
+  range: LspRange,
+});
+export type LspLocation = typeof LspLocation.Type;
+
+export const LspDiagnosticSeverity = Schema.Literals(["error", "warning", "info", "hint"]);
+export type LspDiagnosticSeverity = typeof LspDiagnosticSeverity.Type;
+
+export const LspDiagnostic = Schema.Struct({
+  range: LspRange,
+  severity: LspDiagnosticSeverity,
+  source: Schema.optional(TrimmedNonEmptyString),
+  code: Schema.optional(TrimmedNonEmptyString),
+  message: TrimmedNonEmptyString,
+});
+export type LspDiagnostic = typeof LspDiagnostic.Type;
+
+export const LspSymbolKind = Schema.Literals([
+  "file",
+  "module",
+  "namespace",
+  "class",
+  "method",
+  "property",
+  "field",
+  "constructor",
+  "enum",
+  "interface",
+  "function",
+  "variable",
+  "constant",
+  "struct",
+  "typeParameter",
+  "other",
+]);
+export type LspSymbolKind = typeof LspSymbolKind.Type;
+
+export const LspDocumentSymbol = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  detail: Schema.optional(TrimmedNonEmptyString),
+  kind: LspSymbolKind,
+  depth: NonNegativeInt,
+  range: LspRange,
+  selectionRange: LspRange,
+});
+export type LspDocumentSymbol = typeof LspDocumentSymbol.Type;
+
+export const LspInstallStage = Schema.Literals([
+  "downloading",
+  "verifying",
+  "extracting",
+  "testing",
+]);
+export type LspInstallStage = typeof LspInstallStage.Type;
+
+export const LspInstallProgress = Schema.Struct({
+  stage: LspInstallStage,
+  message: TrimmedNonEmptyString,
+});
+export type LspInstallProgress = typeof LspInstallProgress.Type;
+
+export const LspDetectedEnvironment = Schema.Struct({
+  pythonInterpreter: Schema.optional(TrimmedNonEmptyString),
+  compileCommandsDir: Schema.optional(TrimmedNonEmptyString),
+  cudaPath: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspDetectedEnvironment = typeof LspDetectedEnvironment.Type;
+
+export const LspServerStatus = Schema.Struct({
+  cwd: NonBlankString,
+  serverKey: LspServerKey,
+  languages: Schema.Array(LspLanguageId),
+  phase: LspServerPhase,
+  binaryPath: Schema.optional(TrimmedNonEmptyString),
+  version: Schema.optional(TrimmedNonEmptyString),
+  installHint: Schema.optional(TrimmedNonEmptyString),
+  installProgress: Schema.optional(LspInstallProgress),
+  detectedEnvironment: Schema.optional(LspDetectedEnvironment),
+  errorMessage: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspServerStatus = typeof LspServerStatus.Type;
+
+export const LspDiagnosticsEntry = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  external: Schema.Boolean,
+  diagnostics: Schema.Array(LspDiagnostic),
+});
+export type LspDiagnosticsEntry = typeof LspDiagnosticsEntry.Type;
+
+export const LspStatusInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type LspStatusInput = typeof LspStatusInput.Type;
+
+export const LspStatusResult = Schema.Struct({
+  statuses: Schema.Array(LspServerStatus),
+});
+export type LspStatusResult = typeof LspStatusResult.Type;
+
+export const LspEnsureServerInput = Schema.Struct({
+  cwd: NonBlankString,
+  languageId: LspLanguageId,
+  pythonInterpreter: Schema.optional(TrimmedNonEmptyString),
+  compileCommandsDir: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspEnsureServerInput = typeof LspEnsureServerInput.Type;
+
+export const LspInstallServerInput = Schema.Struct({
+  cwd: NonBlankString,
+  serverKey: LspServerKey,
+  pythonInterpreter: Schema.optional(TrimmedNonEmptyString),
+  compileCommandsDir: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspInstallServerInput = typeof LspInstallServerInput.Type;
+
+export const LspRestartServerInput = Schema.Struct({
+  cwd: NonBlankString,
+  serverKey: LspServerKey,
+  pythonInterpreter: Schema.optional(TrimmedNonEmptyString),
+  compileCommandsDir: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspRestartServerInput = typeof LspRestartServerInput.Type;
+
+export const LspListEnvironmentsInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type LspListEnvironmentsInput = typeof LspListEnvironmentsInput.Type;
+
+export const LspPythonEnvironmentCandidate = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+});
+export type LspPythonEnvironmentCandidate = typeof LspPythonEnvironmentCandidate.Type;
+
+export const LspListEnvironmentsResult = Schema.Struct({
+  pythonInterpreters: Schema.Array(LspPythonEnvironmentCandidate),
+  compileCommandsDirs: Schema.Array(TrimmedNonEmptyString),
+  cudaPath: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type LspListEnvironmentsResult = typeof LspListEnvironmentsResult.Type;
+
+export const LspSyncDocumentAction = Schema.Literals(["open", "change", "save", "close"]);
+export type LspSyncDocumentAction = typeof LspSyncDocumentAction.Type;
+
+export const LspSyncDocumentInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  action: LspSyncDocumentAction,
+  version: NonNegativeInt,
+  text: Schema.optional(Schema.String),
+});
+export type LspSyncDocumentInput = typeof LspSyncDocumentInput.Type;
+
+export const LspPositionRequestInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+  position: LspPosition,
+});
+export type LspPositionRequestInput = typeof LspPositionRequestInput.Type;
+
+export const LspLocationsResult = Schema.Struct({
+  locations: Schema.Array(LspLocation),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type LspLocationsResult = typeof LspLocationsResult.Type;
+
+export const LspHoverResult = Schema.Struct({
+  contents: Schema.NullOr(Schema.String),
+  range: Schema.optional(LspRange),
+});
+export type LspHoverResult = typeof LspHoverResult.Type;
+
+export const LspDocumentSymbolsInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: TrimmedNonEmptyString,
+  languageId: LspLanguageId,
+});
+export type LspDocumentSymbolsInput = typeof LspDocumentSymbolsInput.Type;
+
+export const LspDocumentSymbolsResult = Schema.Struct({
+  symbols: Schema.Array(LspDocumentSymbol),
+});
+export type LspDocumentSymbolsResult = typeof LspDocumentSymbolsResult.Type;
+
+export const LspDiagnosticsInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: Schema.optional(TrimmedNonEmptyString),
+});
+export type LspDiagnosticsInput = typeof LspDiagnosticsInput.Type;
+
+export const LspDiagnosticsResult = Schema.Struct({
+  entries: Schema.Array(LspDiagnosticsEntry),
+});
+export type LspDiagnosticsResult = typeof LspDiagnosticsResult.Type;
+
+export const LspSubscribeEventsInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type LspSubscribeEventsInput = typeof LspSubscribeEventsInput.Type;
+
+export const LspStreamEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("status"),
+    status: LspServerStatus,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("diagnostics"),
+    entry: LspDiagnosticsEntry,
+  }),
+]);
+export type LspStreamEvent = typeof LspStreamEvent.Type;
+
+export class LspError extends Schema.TaggedError<LspError>()("LspError", {
+  operation: TrimmedNonEmptyString,
+  reason: TrimmedNonEmptyString,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return `${this.operation}: ${this.reason}`;
+  }
+}

@@ -253,7 +253,7 @@ const make = Effect.gen(function* () {
     }),
     startTurn: Effect.fn("LocalAgentProxyHost.startTurn")(function* (proxySessionId, input) {
       const entry = yield* requireSession("localAgentProxy.startTurn", proxySessionId);
-      const remoteInstruction = `You are a local agent operating on the user's remote SSH workspace (${entry.remoteLabel}) at \`${entry.remoteCwd}\`. Do NOT look for project files in your local working directory; use the \`remote_read_file\`, \`remote_write_file\`, \`remote_list_files\`, \`remote_exec\`, and \`remote_code_intel\` MCP tools to read/edit files, run commands, and query LSP on the remote SSH server.`;
+      const remoteInstruction = `You are a local agent operating on the user's remote SSH workspace (${entry.remoteLabel}) at \`${entry.remoteCwd}\`. Do NOT look for project files in your local working directory; use the \`remote_read_file\`, \`remote_edit_file\`, \`remote_write_file\`, \`remote_list_files\`, \`remote_search_code\`, \`remote_exec\`, and \`remote_code_intel\` MCP tools to inspect, edit, search, run commands, and query LSP on the remote SSH server.`;
       const existingContext = input.appContext ?? [];
       return yield* entry.runtime
         .startTurn({

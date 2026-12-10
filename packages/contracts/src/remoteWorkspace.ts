@@ -40,6 +40,26 @@ export const RemoteWorkspaceWriteFileResult = Schema.Struct({
 });
 export type RemoteWorkspaceWriteFileResult = typeof RemoteWorkspaceWriteFileResult.Type;
 
+export const RemoteWorkspaceEditFileResult = Schema.Struct({
+  path: Schema.String,
+  replacements: NonNegativeInt,
+  bytesWritten: NonNegativeInt,
+});
+export type RemoteWorkspaceEditFileResult = typeof RemoteWorkspaceEditFileResult.Type;
+
+export const RemoteWorkspaceSearchCodeResult = Schema.Struct({
+  matches: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      line: NonNegativeInt,
+      column: NonNegativeInt,
+      preview: Schema.String,
+    }),
+  ),
+  truncated: Schema.Boolean,
+});
+export type RemoteWorkspaceSearchCodeResult = typeof RemoteWorkspaceSearchCodeResult.Type;
+
 export const RemoteWorkspaceListFilesResult = Schema.Struct({
   entries: Schema.Array(
     Schema.Struct({

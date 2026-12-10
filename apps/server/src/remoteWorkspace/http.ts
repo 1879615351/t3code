@@ -156,6 +156,80 @@ export const layerRemoteWorkspaceRoute = HttpRouter.add(
       });
     }
 
+    if (op === "editFile") {
+      const relPath = typeof body.path === "string" ? body.path.trim() : "";
+      const oldString = typeof body.oldString === "string" ? body.oldString : null;
+      const newString = typeof body.newString === "string" ? body.newString : null;
+      const replaceAll = body.replaceAll === true;
+      if (!relPath || oldString === null || oldString.length === 0 || newString === null) {
+        return jsonResponse({ error: "Missing path, oldString, or newString." }, 400);
+      }
+      const fsService = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const read = yield* fsService
+        .readFile({ cwd: canonicalCwd, relativePath: relPath })
+        .pipe(Effect.result);
+      if (read._tag === "Failure") {
+        return jsonResponse({ error: read.failure.message }, 400);
+      }
+      const current = read.success.contents;
+      const firstIndex = current.indexOf(oldString);
+      if (firstIndex < 0) {
+        return jsonResponse({ error: `oldString not found in '${relPath}'.` }, 400);
+      }
+      if (!replaceAll && current.indexOf(oldString, firstIndex + oldString.length) >= 0) {
+        return jsonResponse(
+          {
+            error: `oldString matched multiple locations in '${relPath}'. Provide more surrounding context or set replaceAll: true.`,
+          },
+          400,
+        );
+      }
+      const replacements = replaceAll ? current.split(oldString).length - 1 : 1;
+      const updated = replaceAll
+        ? current.replaceAll(oldString, newString)
+        : current.slice(0, firstIndex) + newString + current.slice(firstIndex + oldString.length);
+      const write = yield* fsService
+        .writeFile({ cwd: canonicalCwd, relativePath: relPath, contents: updated })
+        .pipe(Effect.result);
+      if (write._tag === "Failure") {
+        return jsonResponse({ error: write.failure.message }, 400);
+      }
+      return jsonResponse({
+        path: relPath,
+        replacements,
+        bytesWritten: new TextEncoder().encode(updated).byteLength,
+      });
+    }
+
+    if (op === "searchCode") {
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      if (!query) return jsonResponse({ error: "Missing query." }, 400);
+      const limit =
+        typeof body.limit === "number" && body.limit > 0
+          ? Math.min(200, Math.floor(body.limit))
+          : 50;
+      const entriesService = yield* WorkspaceEntries.WorkspaceEntries;
+      const search = yield* entriesService
+        .searchContents({
+          cwd: canonicalCwd,
+          query,
+          limit,
+        })
+        .pipe(Effect.result);
+      if (search._tag === "Failure") {
+        return jsonResponse({ error: String(search.failure) }, 400);
+      }
+      return jsonResponse({
+        matches: search.success.matches.map((match) => ({
+          path: match.path,
+          line: match.line,
+          column: match.column,
+          preview: match.preview,
+        })),
+        truncated: search.success.truncated,
+      });
+    }
+
     if (op === "listFiles") {
       const query = typeof body.query === "string" ? body.query : "";
       const limit =

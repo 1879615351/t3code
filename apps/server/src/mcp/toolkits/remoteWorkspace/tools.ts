@@ -2,9 +2,11 @@ import {
   NonNegativeInt,
   OrchestratorMcpFailure,
   RemoteWorkspaceCodeIntelResult,
+  RemoteWorkspaceEditFileResult,
   RemoteWorkspaceExecResult,
   RemoteWorkspaceListFilesResult,
   RemoteWorkspaceReadFileResult,
+  RemoteWorkspaceSearchCodeResult,
   RemoteWorkspaceWriteFileResult,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -117,10 +119,51 @@ const RemoteCodeIntelTool = Tool.make("remote_code_intel", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const RemoteEditFileTool = Tool.make("remote_edit_file", {
+  description:
+    "Replace an exact string in a file inside the active linked remote SSH workspace without rewriting the whole file.",
+  parameters: Schema.Struct({
+    path: TrimmedNonEmptyString,
+    oldString: TrimmedNonEmptyString,
+    newString: Schema.String,
+    replaceAll: Schema.optional(Schema.Boolean),
+    targetId: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: RemoteWorkspaceEditFileResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Edit remote SSH file")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+const RemoteSearchCodeTool = Tool.make("remote_search_code", {
+  description: "Search code contents across the active linked remote SSH workspace.",
+  parameters: Schema.Struct({
+    query: TrimmedNonEmptyString,
+    limit: Schema.optional(NonNegativeInt),
+    targetId: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: RemoteWorkspaceSearchCodeResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Search remote SSH code")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const RemoteWorkspaceToolkit = Toolkit.make(
   RemoteReadFileTool,
   RemoteWriteFileTool,
+  RemoteEditFileTool,
   RemoteListFilesTool,
+  RemoteSearchCodeTool,
   RemoteExecTool,
   RemoteCodeIntelTool,
 );

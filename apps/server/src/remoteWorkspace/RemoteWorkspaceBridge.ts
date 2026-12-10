@@ -1,11 +1,13 @@
 import {
   type RemoteWorkspaceCodeIntelResult,
+  type RemoteWorkspaceEditFileResult,
   RemoteWorkspaceError,
   type RemoteWorkspaceExecResult,
   type RemoteWorkspaceListFilesResult,
   type RemoteWorkspaceReadFileResult,
   type RemoteWorkspaceRegisterTargetInput,
   type RemoteWorkspaceRegisterTargetResult,
+  type RemoteWorkspaceSearchCodeResult,
   type RemoteWorkspaceWriteFileResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -39,6 +41,18 @@ export class RemoteWorkspaceBridge extends Context.Service<
       readonly path: string;
       readonly contents: string;
     }) => Effect.Effect<RemoteWorkspaceWriteFileResult, RemoteWorkspaceError>;
+    readonly editFile: (input: {
+      readonly targetId?: string | undefined;
+      readonly path: string;
+      readonly oldString: string;
+      readonly newString: string;
+      readonly replaceAll?: boolean | undefined;
+    }) => Effect.Effect<RemoteWorkspaceEditFileResult, RemoteWorkspaceError>;
+    readonly searchCode: (input: {
+      readonly targetId?: string | undefined;
+      readonly query: string;
+      readonly limit?: number | undefined;
+    }) => Effect.Effect<RemoteWorkspaceSearchCodeResult, RemoteWorkspaceError>;
     readonly listFiles: (input: {
       readonly targetId?: string | undefined;
       readonly query?: string | undefined;
@@ -217,6 +231,30 @@ const make = Effect.gen(function* () {
           op: "writeFile",
           path: input.path,
           contents: input.contents,
+        },
+      );
+    }),
+    editFile: Effect.fn("RemoteWorkspaceBridge.editFile")(function* (input) {
+      return yield* callOp<RemoteWorkspaceEditFileResult>(
+        "remoteWorkspace.editFile",
+        input.targetId,
+        {
+          op: "editFile",
+          path: input.path,
+          oldString: input.oldString,
+          newString: input.newString,
+          ...(input.replaceAll ? { replaceAll: true } : {}),
+        },
+      );
+    }),
+    searchCode: Effect.fn("RemoteWorkspaceBridge.searchCode")(function* (input) {
+      return yield* callOp<RemoteWorkspaceSearchCodeResult>(
+        "remoteWorkspace.searchCode",
+        input.targetId,
+        {
+          op: "searchCode",
+          query: input.query,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
         },
       );
     }),

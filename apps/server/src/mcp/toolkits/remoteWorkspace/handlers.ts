@@ -18,10 +18,22 @@ const handlers = {
       return yield* bridge.writeFile(input).pipe(Effect.mapError(unavailable));
     }),
   ),
+  remote_edit_file: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const bridge = yield* RemoteWorkspaceBridge.RemoteWorkspaceBridge;
+      return yield* bridge.editFile(input).pipe(Effect.mapError(unavailable));
+    }),
+  ),
   remote_list_files: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const bridge = yield* RemoteWorkspaceBridge.RemoteWorkspaceBridge;
       return yield* bridge.listFiles(input).pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  remote_search_code: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const bridge = yield* RemoteWorkspaceBridge.RemoteWorkspaceBridge;
+      return yield* bridge.searchCode(input).pipe(Effect.mapError(unavailable));
     }),
   ),
   remote_exec: McpToolAccess.writes((input) =>

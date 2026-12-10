@@ -1321,7 +1321,11 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const ideMode = useIdeWorkspaceStore((state) => state.mode);
-  const ideRemoteBridge = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
+  const ideRemoteBridgeOverride = useIdeWorkspaceStore((state) => state.remoteBridgeOverride);
+  const ideRemoteBridgeByThread = useIdeWorkspaceStore(
+    (state) => state.remoteBridgeByThreadId[threadId] ?? null,
+  );
+  const ideRemoteBridge = ideRemoteBridgeByThread ?? ideRemoteBridgeOverride;
   const ideCwd = workspacePath ?? null;
   const ideAvailable = !embedded && ideCwd !== null && !prefersPlanSidebarSheet;
   const ideActive = ideAvailable && ideMode === "ide";
@@ -4074,7 +4078,7 @@ export default function ChatView(props: ChatViewProps) {
             <button
               type="button"
               className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={() => useIdeWorkspaceStore.getState().setRemoteBridgeOverride(null)}
+              onClick={() => useIdeWorkspaceStore.getState().unbindThreadRemoteBridge(threadId)}
             >
               {gt`Detach`}
             </button>

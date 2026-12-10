@@ -82,6 +82,7 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
+import { useIdeWorkspaceStore } from "../../ideWorkspaceStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -843,6 +844,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const bridgedRemote = useIdeWorkspaceStore(
+    (state) => state.remoteBridgeByThreadId[thread.id] ?? null,
+  );
+  const effectiveEnvironmentLabel = bridgedRemote ? bridgedRemote.label : props.environmentLabel;
+  const effectiveProjectDisplayName = bridgedRemote
+    ? bridgedRemote.projectName
+    : props.projectDisplayName;
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1036,8 +1044,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       thread={checkoutThread}
       project={props.project}
       projectIconFallbacks={projectIconFallbacks}
-      projectDisplayName={props.projectDisplayName}
-      environmentLabel={props.environmentLabel}
+      projectDisplayName={effectiveProjectDisplayName}
+      environmentLabel={effectiveEnvironmentLabel}
       environmentMachine={props.environmentMachine}
       providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
@@ -1466,17 +1474,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : null;
   const compactEnvironment =
-    props.environmentLabel === null ? null : (
+    effectiveEnvironmentLabel === null ? null : (
       <SharedTooltipTrigger
         render={
           <span
             role="img"
-            aria-label={props.environmentLabel}
+            aria-label={effectiveEnvironmentLabel}
             className="inline-flex shrink-0 items-center"
           />
         }
         side="top"
-        label={props.environmentLabel}
+        label={effectiveEnvironmentLabel}
       >
         {environmentIcon}
       </SharedTooltipTrigger>
@@ -1592,18 +1600,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "projectIcon":
         return projectFavicon;
       case "projectName":
-        return props.projectDisplayName ? (
+        return effectiveProjectDisplayName ? (
           <span
             className={cn(
               "truncate font-normal text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
-            {props.projectDisplayName}
+            {effectiveProjectDisplayName}
           </span>
         ) : null;
       case "environment":
-        if (props.environmentLabel === null) return null;
+        if (effectiveEnvironmentLabel === null) return null;
         return token.form === "compact" ? (
           compactEnvironment
         ) : (
@@ -1614,7 +1622,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             {environmentIcon}
-            <span className="min-w-0 truncate">{props.environmentLabel}</span>
+            <span className="min-w-0 truncate">{effectiveEnvironmentLabel}</span>
           </span>
         );
       case "branch":

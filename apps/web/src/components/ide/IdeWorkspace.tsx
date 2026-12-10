@@ -308,6 +308,12 @@ function IdeEnvironmentStatusPill(props: {
     if (targetProjectId !== null) {
       const opened = await handleNewThread(scopeProjectRef(primaryEnvironmentId, targetProjectId));
       if (opened) {
+        useIdeWorkspaceStore.getState().bindThreadRemoteBridge(opened.threadId, {
+          environmentId: props.environmentId,
+          cwd: props.cwd,
+          projectName: props.projectName,
+          label,
+        });
         const draftStore = useComposerDraftStore.getState();
         const inlineQuotes = previousComments.map((comment) => {
           const codeBlock = comment.diff.trim();

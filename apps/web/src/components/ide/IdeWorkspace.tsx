@@ -28,7 +28,7 @@ import {
   ServerIcon,
   XIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import FileBrowserPanel from "~/components/files/FileBrowserPanel";
@@ -558,6 +558,10 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     selectIdeWorkspaceTabs(state.byWorkspace, workspaceKey),
   );
   const railView = useIdeWorkspaceStore((state) => state.railView);
+  const splitRatio = useIdeWorkspaceStore((state) => state.splitRatio);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
+  const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const activeTab = workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null;
   const splitTab =
     workspace.splitTabId != null
@@ -931,13 +935,44 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
                     <div
                       role="tab"
                       aria-selected={active}
+                      draggable
                       className={cn(
                         "group/tab flex h-[calc(100%-0.375rem)] max-w-60 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs",
                         active
                           ? "border-border/60 bg-background text-foreground"
                           : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                         workspace.previewTabId === tab.id && "italic",
+                        dragOverTabId === tab.id &&
+                          draggedTabId !== tab.id &&
+                          "border-l-2 border-l-primary",
                       )}
+                      onDragStart={(event) => {
+                        setDraggedTabId(tab.id);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", tab.id);
+                      }}
+                      onDragOver={(event) => {
+                        if (!draggedTabId || draggedTabId === tab.id) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        setDragOverTabId(tab.id);
+                      }}
+                      onDragLeave={() => {
+                        setDragOverTabId((cur) => (cur === tab.id ? null : cur));
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const fromId = draggedTabId ?? event.dataTransfer.getData("text/plain");
+                        if (fromId && fromId !== tab.id) {
+                          useIdeWorkspaceStore.getState().reorderTab(workspaceKey, fromId, tab.id);
+                        }
+                        setDraggedTabId(null);
+                        setDragOverTabId(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedTabId(null);
+                        setDragOverTabId(null);
+                      }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         setTabContextMenu({ tab, x: event.clientX, y: event.clientY });
@@ -1014,8 +1049,11 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             }
           }}
         />
-        <div className="flex min-h-0 flex-1">
-          <div className="min-h-0 min-w-0 flex-1">
+        <div ref={splitContainerRef} className="flex min-h-0 flex-1">
+          <div
+            className="min-h-0 min-w-0"
+            style={splitTab ? { flex: `0 0 ${Math.round(splitRatio * 1000) / 10}%` } : { flex: 1 }}
+          >
             {activeTab ? (
               <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
             ) : (
@@ -1023,24 +1061,51 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             )}
           </div>
           {splitTab ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border/60">
-              <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-2.5 text-3xs text-muted-foreground">
-                <span className="min-w-0 truncate font-mono text-foreground">
-                  {tabTitle(splitTab)}
-                </span>
-                <button
-                  type="button"
-                  aria-label={gt`Close split editor`}
-                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground"
-                  onClick={() => useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, null)}
-                >
-                  <XIcon className="size-3" />
-                </button>
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={gt`Resize split editor`}
+                className="w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60"
+                onDoubleClick={() => useIdeWorkspaceStore.getState().setSplitRatio(0.5)}
+                onPointerDown={(event) => {
+                  const target = event.currentTarget;
+                  target.setPointerCapture(event.pointerId);
+                  const onMove = (moveEvent: PointerEvent) => {
+                    const rect = splitContainerRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0) return;
+                    const ratio = (moveEvent.clientX - rect.left) / rect.width;
+                    useIdeWorkspaceStore.getState().setSplitRatio(ratio);
+                  };
+                  const onUp = () => {
+                    target.removeEventListener("pointermove", onMove);
+                    target.removeEventListener("pointerup", onUp);
+                    target.removeEventListener("pointercancel", onUp);
+                  };
+                  target.addEventListener("pointermove", onMove);
+                  target.addEventListener("pointerup", onUp);
+                  target.addEventListener("pointercancel", onUp);
+                }}
+              />
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-2.5 text-3xs text-muted-foreground">
+                  <span className="min-w-0 truncate font-mono text-foreground">
+                    {tabTitle(splitTab)}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={gt`Close split editor`}
+                    className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground"
+                    onClick={() => useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, null)}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1">
+                  <IdeTabContent key={`split:${splitTab.id}`} context={tabContext} tab={splitTab} />
+                </div>
               </div>
-              <div className="min-h-0 flex-1">
-                <IdeTabContent key={`split:${splitTab.id}`} context={tabContext} tab={splitTab} />
-              </div>
-            </div>
+            </>
           ) : null}
         </div>
         {tabContextMenu ? (

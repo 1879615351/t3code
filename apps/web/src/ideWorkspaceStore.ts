@@ -55,6 +55,7 @@ interface IdeWorkspaceStore {
   readonly diffLayout: IdeDiffLayout;
   readonly diffIgnoreWhitespace: boolean;
   readonly showInlineBlame: boolean;
+  readonly splitRatio: number;
   readonly byWorkspace: Readonly<Record<string, IdeWorkspaceTabs>>;
   /** Not persisted: a reload should not jump the editor again. */
   readonly reveal: IdeRevealRequest | null;
@@ -78,6 +79,8 @@ interface IdeWorkspaceStore {
   readonly closeTabsToRight: (workspaceKey: string, tabId: string) => void;
   readonly closeAllTabs: (workspaceKey: string) => void;
   readonly setSplitTab: (workspaceKey: string, tabId: string | null) => void;
+  readonly setSplitRatio: (ratio: number) => void;
+  readonly reorderTab: (workspaceKey: string, fromTabId: string, toTabId: string) => void;
 }
 
 const EMPTY_WORKSPACE_TABS: IdeWorkspaceTabs = { tabs: [], activeTabId: null, previewTabId: null };
@@ -180,6 +183,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       diffLayout: "split",
       diffIgnoreWhitespace: false,
       showInlineBlame: true,
+      splitRatio: 0.5,
       byWorkspace: {},
       reveal: null,
       toggleMode: () => set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide" })),
@@ -286,6 +290,24 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
             splitTabId: tabId !== null && current.tabs.some((t) => t.id === tabId) ? tabId : null,
           })),
         })),
+      setSplitRatio: (ratio) =>
+        set({ splitRatio: Math.max(0.2, Math.min(0.8, Number.isFinite(ratio) ? ratio : 0.5)) }),
+      reorderTab: (workspaceKey, fromTabId, toTabId) =>
+        set((state) => {
+          if (fromTabId === toTabId) return state;
+          return {
+            byWorkspace: updateWorkspace(state.byWorkspace, workspaceKey, (current) => {
+              const fromIdx = current.tabs.findIndex((t) => t.id === fromTabId);
+              const toIdx = current.tabs.findIndex((t) => t.id === toTabId);
+              if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return current;
+              const nextTabs = [...current.tabs];
+              const [moved] = nextTabs.splice(fromIdx, 1);
+              if (!moved) return current;
+              nextTabs.splice(toIdx, 0, moved);
+              return { ...current, tabs: nextTabs };
+            }),
+          };
+        }),
     }),
     {
       name: "t3code:ide-workspace:v1",
@@ -298,6 +320,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        splitRatio,
         byWorkspace,
       }) => ({
         mode,
@@ -305,6 +328,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
+        splitRatio,
         byWorkspace,
       }),
     },

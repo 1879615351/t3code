@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: build-ide-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -148,7 +148,7 @@ jobs:
   build-macos-arm64:
     name: Build macOS arm64 (DMG)
     needs: [build-bundle, build-linux-x64]
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - name: Checkout

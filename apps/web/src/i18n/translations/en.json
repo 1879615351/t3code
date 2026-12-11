@@ -10095,6 +10095,7 @@
   "b89a621d9a9fe022": "Open provider setup",
   "d410bd202b803e05": "Favorites",
   "d7ed4bbe19b84933": ["Model: ", ["name"]],
+  "328b31d45b63011a": "Agent host",
   "2ca3de6595dfc9f1": [
     ["provider"],
     " is unavailable in this thread. Start a new thread to switch providers."
@@ -10117,6 +10118,8 @@
   "a6979d1580d6e58e": "Searching project models...",
   "1c0ea80db888744e": "No models found",
   "1b4fa45dbaca4b1d": "Provider settings",
+  "15ed29a2d90e18b2": "Local Agents",
+  "8b6597ac933212c8": "Remote (SSH)",
   "573648d51e8407c4": [["label"], ": Disabled in settings."],
   "4133fd562fbb0859": [["label"], ": Unavailable. ", ["message"]],
   "bb351f81dd72771f": [["label"], ": Limited. ", ["message"]],
@@ -12730,12 +12733,27 @@
     },
     " rows"
   ],
+  "86b2351c518bc922": [
+    "Discard all local changes in ",
+    ["count"],
+    " file(s)? This cannot be undone."
+  ],
+  "f326a509a45d4e3e": "Discard ALL unstaged changes and untracked files? This cannot be undone.",
+  "0c6ee74fe2e2f9a0": "Failed to stage changes",
+  "50e466c59041b1bc": "Failed to unstage changes",
+  "24dbcf551ec92f4c": "Failed to discard changes",
   "41ecf3db4c8c7f99": "Commit failed. Check the repository state and try again.",
   "1eec8959b2f971d9": "Committed and pushed",
   "926092d574cb303a": "Changes committed",
   "7a413bf8a588de87": "Commit message (optional, auto-generated if empty)…",
   "ee97d9388a5da031": "Commit message",
   "d060e58d4df2e285": "Commit and push",
+  "285efefbeb5e5388": "Unstage all changes",
+  "e79f39ce6508ac6c": "Unstage file",
+  "5472060bd8dcec46": "Discard all changes",
+  "faaf33a484421d26": "Stage all changes",
+  "3b52826ca1da5994": "Discard file changes",
+  "fc8e76148c65eeee": "Stage file",
   "2c3e0ec0fbb00819": "Copy commit SHA",
   "2e1d2b9f05e8c182": "Open file at this commit",
   "caa9c027029eac9d": "Open current file",
@@ -12748,8 +12766,32 @@
   "5a708c8019a8ea99": "Loading changes…",
   "532425965dc6d52e": "This folder is not a Git repository.",
   "a6b82cca5ecfd8bf": "No uncommitted changes.",
+  "24563d8350eecfb9": [
+    "Commit staged (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "d5d859eb4907c1e6": [
     "Commit (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2999c9ef0b07e06d": [
+    "Staged Changes (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "a75439c0aafae5aa": [
+    "Changes (",
     {
       "i": 1,
       "v": "v"
@@ -12770,9 +12812,13 @@
   "1db34dc32033e289": "No commits yet.",
   "c9cae7bac5f42342": "Load more",
   "a7b4765c1fec115d": "This file has no commits yet.",
+  "d70ea0a01bfedd6c": "GPU monitor",
+  "14ee09f71f2538de": ["GPU ", ["count"], "x ", ["util"], "%"],
+  "d775a8ac01f60be3": ["GPU ", ["util"], "%"],
   "4f306cfd2ba3c8c0": "Refresh GPU stats",
   "7c484f928ec2ab2c": "GPU Monitor (nvidia-smi)",
-  "f498261b87fe3269": "Util",
+  "6b1638613dd1259c": "GPU Util",
+  "3a2f95127653b469": "VRAM",
   "9c488713e38dbbbd": ["Installing ", ["_gt_1"], "…"],
   "4db2db3355054c66": ["Click to install ", ["_gt_1"]],
   "72d30546d80578fd": ["Install ", ["_gt_1"]],
@@ -13016,6 +13062,7 @@
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
+  "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
   "83764f25edbbb384": [["path"], " at ", ["ref"], " (read-only)"],
   "5f69f486eb21cd24": "(none)",
@@ -13043,6 +13090,10 @@
   "2ecbb2d9312b44b7": "CSV / TSV Preview",
   "ce1c91994281ac47": "Table",
   "c317fa79a76d4963": "Source",
+  "8b91914f78c56c40": "Markdown",
+  "fa7abddc6635a0c7": "Preview",
+  "235131591616308d": "Split",
+  "beb31bb2b0426b65": "HTML Preview",
   "ddde236a417ec814": "Log viewer",
   "3e231a818d965fa0": "Following (tail -f)",
   "52cc3bb19ba1e550": "Follow log",
@@ -20021,7 +20072,6 @@
   "0f7bd4a3bc5eb8e5": "A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.",
   "53943fffe1a49f5a": "Drop an item here to hide it.",
   "a6fdb122dbfc803d": "space",
-  "fa7abddc6635a0c7": "Preview",
   "25432b92f63341de": "Randomize",
   "819b8358f449c6c2": "Row height",
   "c29d5f2a4c4e6870": "Add Simlock host",

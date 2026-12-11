@@ -281,6 +281,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverKillProcess]: "server",
   [WS_METHODS.lspGenerateCompileCommands]: "lsp",
   [WS_METHODS.serverRunSnippet]: "server",
+  [WS_METHODS.serverGitWorkingTreeState]: "server",
+  [WS_METHODS.serverGitWorkingTreeAction]: "server",
   [WS_METHODS.lspDiagnostics]: "lsp",
   [WS_METHODS.lspSubscribeEvents]: "lsp",
   [WS_METHODS.remoteWorkspaceRegisterTarget]: "remoteWorkspace",

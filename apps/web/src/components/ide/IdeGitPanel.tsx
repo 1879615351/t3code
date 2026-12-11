@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ReviewDiffFileStat, ReviewHistoryCommit } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  GitWorkingTreeActionKind,
+  GitWorkingTreeStateResult,
+  ReviewDiffFileStat,
+  ReviewHistoryCommit,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
@@ -10,10 +17,13 @@ import {
   FileCode2Icon,
   GitCompareArrowsIcon,
   HistoryIcon,
+  MinusIcon,
+  PlusIcon,
+  Undo2Icon,
   UploadIcon,
 } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -29,6 +39,7 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useTheme } from "~/hooks/useTheme";
 import { ideDiffTab, ideFileTab, ideRevisionTab, type IdeTabSpec } from "~/ideWorkspaceStore";
 import { cn, randomUUID } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
@@ -37,6 +48,7 @@ import { vcsEnvironment } from "~/state/vcs";
 
 import { ideExplainCommitDraft } from "./ideAgentActions";
 import { pathBaseName, pathDirectory, repoPathToWorkspacePath, shortRef } from "./idePaths";
+import { runGitWorkingTreeAction, runGitWorkingTreeState } from "./useIdeLsp";
 
 const HISTORY_PAGE_SIZE = 50;
 
@@ -120,6 +132,12 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
   const [excludedPaths, setExcludedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [commitError, setCommitError] = useState<string | null>(null);
   const [isCommitting, setIsCommitting] = useState(false);
+  const [isMutatingIndex, setIsMutatingIndex] = useState(false);
+  const [indexState, setIndexState] = useState<{
+    readonly key: string;
+    readonly value: GitWorkingTreeStateResult;
+  } | null>(null);
+  const [indexRefreshNonce, setIndexRefreshNonce] = useState(0);
   const stackedAction = useGitStackedAction({
     environmentId: props.environmentId,
     cwd: props.cwd,
@@ -131,6 +149,22 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
     }),
   );
   const data = AsyncResult.getOrElse(status, () => null);
+  const filesDigest = data?.workingTree.filesDigest ?? null;
+  const indexRefreshKey = `${props.workspaceRevision ?? ""}\u0000${filesDigest ?? ""}\u0000${indexRefreshNonce}`;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Git staged/unstaged index state whenever workspace or VCS status digest changes
+  useEffect(() => {
+    let cancelled = false;
+    void runGitWorkingTreeState(props.environmentId, props.cwd).then((res) => {
+      if (!cancelled && res) setIndexState({ key: indexRefreshKey, value: res });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.environmentId, props.cwd, indexRefreshKey]);
+
+  const resolvedIndexState = indexState?.value ?? null;
+
   if (data === null) {
     return status.waiting ? (
       <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
@@ -149,7 +183,51 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
     const path = repoPathToWorkspacePath(file.path, data.workingTree.rootPath, props.cwd);
     return path === null ? [] : [{ ...file, path, repoPath: file.path }];
   });
-  if (files.length === 0) {
+  const statsByRepoPath = new Map(files.map((file) => [file.repoPath, file] as const));
+  const stagedEntries = (resolvedIndexState?.staged ?? []).flatMap((entry) => {
+    const workspacePath = repoPathToWorkspacePath(entry.path, data.workingTree.rootPath, props.cwd);
+    if (workspacePath === null) return [];
+    const stat = statsByRepoPath.get(entry.path);
+    return [
+      {
+        ...entry,
+        path: workspacePath,
+        repoPath: entry.path,
+        insertions: stat?.insertions,
+        deletions: stat?.deletions,
+      },
+    ];
+  });
+  const unstagedEntries =
+    resolvedIndexState !== null
+      ? resolvedIndexState.unstaged.flatMap((entry) => {
+          const workspacePath = repoPathToWorkspacePath(
+            entry.path,
+            data.workingTree.rootPath,
+            props.cwd,
+          );
+          if (workspacePath === null) return [];
+          const stat = statsByRepoPath.get(entry.path);
+          return [
+            {
+              ...entry,
+              path: workspacePath,
+              repoPath: entry.path,
+              insertions: stat?.insertions,
+              deletions: stat?.deletions,
+            },
+          ];
+        })
+      : files.map((file) => ({
+          path: file.path,
+          repoPath: file.repoPath,
+          status: "M",
+          untracked: false,
+          insertions: file.insertions,
+          deletions: file.deletions,
+        }));
+
+  if (files.length === 0 && stagedEntries.length === 0 && unstagedEntries.length === 0) {
     return (
       <p className="px-3 py-2 text-xs text-muted-foreground">
         <T>No uncommitted changes.</T>
@@ -157,7 +235,53 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
     );
   }
 
-  const selectedFiles = files.filter((file) => !excludedPaths.has(file.repoPath));
+  const refreshGitState = async () => {
+    await runAtomCommand(appAtomRegistry, vcsEnvironment.refreshStatus, {
+      environmentId: props.environmentId,
+      input: { cwd: props.cwd },
+    });
+    setIndexRefreshNonce((n) => n + 1);
+  };
+
+  const runIndexAction = async (
+    action: GitWorkingTreeActionKind,
+    paths?: ReadonlyArray<string>,
+  ) => {
+    if (isMutatingIndex || isCommitting) return;
+    if (action === "discard") {
+      const prompt =
+        paths && paths.length > 0
+          ? gt`Discard all local changes in ${{ count: paths.length }} file(s)? This cannot be undone.`
+          : gt`Discard ALL unstaged changes and untracked files? This cannot be undone.`;
+      if (!window.confirm(prompt)) return;
+    }
+    setIsMutatingIndex(true);
+    try {
+      const res = await runGitWorkingTreeAction(props.environmentId, props.cwd, action, paths);
+      if (!res?.ok) {
+        toastManager.add({
+          type: "error",
+          title:
+            action === "stage"
+              ? gt`Failed to stage changes`
+              : action === "unstage"
+                ? gt`Failed to unstage changes`
+                : gt`Failed to discard changes`,
+          ...(res?.error ? { description: res.error } : {}),
+        });
+        return;
+      }
+      await refreshGitState();
+    } finally {
+      setIsMutatingIndex(false);
+    }
+  };
+
+  const hasStaged = stagedEntries.length > 0;
+  const selectedUnstagedFiles = unstagedEntries.filter((file) => !excludedPaths.has(file.repoPath));
+  const commitTargetPaths = hasStaged
+    ? stagedEntries.map((entry) => entry.repoPath)
+    : selectedUnstagedFiles.map((entry) => entry.repoPath);
   const toggleFile = (repoPath: string) => {
     setExcludedPaths((current) => {
       const next = new Set(current);
@@ -168,7 +292,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
   };
 
   const runCommit = async (action: "commit" | "commit_push") => {
-    if (selectedFiles.length === 0 || isCommitting) return;
+    if (commitTargetPaths.length === 0 || isCommitting) return;
     setCommitError(null);
     setIsCommitting(true);
     try {
@@ -177,8 +301,8 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
         actionId: randomUUID(),
         action,
         ...(trimmed ? { commitMessage: trimmed } : {}),
-        ...(selectedFiles.length < files.length
-          ? { filePaths: selectedFiles.map((file) => file.repoPath) }
+        ...(hasStaged || selectedUnstagedFiles.length < unstagedEntries.length
+          ? { filePaths: commitTargetPaths }
           : {}),
       });
       if (result._tag === "Failure") {
@@ -187,6 +311,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
       }
       setCommitMessage("");
       setExcludedPaths(new Set());
+      await refreshGitState();
       toastManager.add({
         type: "success",
         title: action === "commit_push" ? gt`Committed and pushed` : gt`Changes committed`,
@@ -220,20 +345,26 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
             size="micro"
             variant="default"
             className="flex-1"
-            disabled={selectedFiles.length === 0 || isCommitting}
+            disabled={commitTargetPaths.length === 0 || isCommitting || isMutatingIndex}
             onClick={() => void runCommit("commit")}
           >
             {isCommitting ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
-            <T>
-              Commit (<Var>{selectedFiles.length}</Var>)
-            </T>
+            {hasStaged ? (
+              <T>
+                Commit staged (<Var>{commitTargetPaths.length}</Var>)
+              </T>
+            ) : (
+              <T>
+                Commit (<Var>{commitTargetPaths.length}</Var>)
+              </T>
+            )}
           </Button>
           <SharedTooltipTrigger
             render={
               <Button
                 size="icon-micro"
                 variant="outline"
-                disabled={selectedFiles.length === 0 || isCommitting}
+                disabled={commitTargetPaths.length === 0 || isCommitting || isMutatingIndex}
                 aria-label={gt`Commit and push`}
                 onClick={() => void runCommit("commit_push")}
               />
@@ -244,37 +375,186 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
           </SharedTooltipTrigger>
         </div>
       </div>
-      {files.map((file) => (
-        <FileRow
-          key={file.path}
-          path={file.path}
-          additions={file.insertions}
-          deletions={file.deletions}
-          checked={!excludedPaths.has(file.repoPath)}
-          onToggleChecked={() => toggleFile(file.repoPath)}
-          actions={
+
+      {stagedEntries.length > 0 ? (
+        <div className="mb-1">
+          <div className="flex items-center justify-between px-2 py-1 text-3xs font-medium text-muted-foreground">
+            <span>
+              <T>
+                Staged Changes (<Var>{stagedEntries.length}</Var>)
+              </T>
+            </span>
             <SharedTooltipTrigger
               render={
                 <Button
                   size="icon-micro"
                   variant="ghost"
-                  aria-label={gt`Open file`}
-                  onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                  disabled={isMutatingIndex}
+                  aria-label={gt`Unstage all changes`}
+                  onClick={() => void runIndexAction("unstage")}
                 />
               }
-              label={gt`Open file`}
+              label={gt`Unstage all changes`}
             >
-              <FileCode2Icon />
+              <MinusIcon className="size-3" />
             </SharedTooltipTrigger>
-          }
-          onOpen={(preview) =>
-            props.onOpenTab(
-              ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
-              preview,
-            )
-          }
-        />
-      ))}
+          </div>
+          {stagedEntries.map((file) => (
+            <FileRow
+              key={`staged:${file.repoPath}`}
+              path={file.path}
+              detail={file.status}
+              {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
+              {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
+              actions={
+                <>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        disabled={isMutatingIndex}
+                        aria-label={gt`Unstage file`}
+                        onClick={() => void runIndexAction("unstage", [file.repoPath])}
+                      />
+                    }
+                    label={gt`Unstage file`}
+                  >
+                    <MinusIcon className="size-3" />
+                  </SharedTooltipTrigger>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        aria-label={gt`Open file`}
+                        onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                      />
+                    }
+                    label={gt`Open file`}
+                  >
+                    <FileCode2Icon />
+                  </SharedTooltipTrigger>
+                </>
+              }
+              onOpen={(preview) =>
+                props.onOpenTab(
+                  ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
+                  preview,
+                )
+              }
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {unstagedEntries.length > 0 ? (
+        <div>
+          <div className="flex items-center justify-between px-2 py-1 text-3xs font-medium text-muted-foreground">
+            <span>
+              <T>
+                Changes (<Var>{unstagedEntries.length}</Var>)
+              </T>
+            </span>
+            <div className="flex items-center gap-0.5">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost"
+                    disabled={isMutatingIndex}
+                    aria-label={gt`Discard all changes`}
+                    onClick={() => void runIndexAction("discard")}
+                  />
+                }
+                label={gt`Discard all changes`}
+              >
+                <Undo2Icon className="size-3" />
+              </SharedTooltipTrigger>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost"
+                    disabled={isMutatingIndex}
+                    aria-label={gt`Stage all changes`}
+                    onClick={() => void runIndexAction("stage")}
+                  />
+                }
+                label={gt`Stage all changes`}
+              >
+                <PlusIcon className="size-3" />
+              </SharedTooltipTrigger>
+            </div>
+          </div>
+          {unstagedEntries.map((file) => (
+            <FileRow
+              key={`unstaged:${file.repoPath}`}
+              path={file.path}
+              detail={file.untracked ? "U" : file.status}
+              {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
+              {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
+              {...(!hasStaged
+                ? {
+                    checked: !excludedPaths.has(file.repoPath),
+                    onToggleChecked: () => toggleFile(file.repoPath),
+                  }
+                : {})}
+              actions={
+                <>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        disabled={isMutatingIndex}
+                        aria-label={gt`Discard file changes`}
+                        onClick={() => void runIndexAction("discard", [file.repoPath])}
+                      />
+                    }
+                    label={gt`Discard file changes`}
+                  >
+                    <Undo2Icon className="size-3" />
+                  </SharedTooltipTrigger>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        disabled={isMutatingIndex}
+                        aria-label={gt`Stage file`}
+                        onClick={() => void runIndexAction("stage", [file.repoPath])}
+                      />
+                    }
+                    label={gt`Stage file`}
+                  >
+                    <PlusIcon className="size-3" />
+                  </SharedTooltipTrigger>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        aria-label={gt`Open file`}
+                        onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                      />
+                    }
+                    label={gt`Open file`}
+                  >
+                    <FileCode2Icon />
+                  </SharedTooltipTrigger>
+                </>
+              }
+              onOpen={(preview) =>
+                props.onOpenTab(
+                  ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
+                  preview,
+                )
+              }
+            />
+          ))}
+        </div>
+      ) : null}
       {data.workingTree.filesOmitted ? (
         <p className="px-3 py-1 text-3xs text-muted-foreground">
           <T>Some changed files are not listed.</T>

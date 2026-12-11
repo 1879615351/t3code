@@ -1214,7 +1214,15 @@ if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; 
     sleep 0.1
   done
   if managed_server_running "$REMOTE_PID"; then
-    printf 'Remote T3 server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
+    kill -9 "$REMOTE_PID" 2>/dev/null || true
+    WAIT_COUNT=0
+    while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt 10 ]; do
+      WAIT_COUNT=$((WAIT_COUNT + 1))
+      sleep 0.1
+    done
+  fi
+  if managed_server_running "$REMOTE_PID"; then
+    printf 'Remote T3 server with PID %s did not stop within 3 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
     exit 1
   fi
 fi
@@ -1368,11 +1376,13 @@ printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
 printf '%s\\n' "$T3_EXPECTED" > "$T3_STAGING/.archive-sha256"
 # Stop any stale managed t3 process running from the previous runtime binary so the
 # subsequent launch starts the upgraded server immediately.
-for T3_PID_FILE in "$HOME"/.t3/userdata/ssh-*.pid "$HOME"/.t3/runtime/ssh-*.pid "$HOME"/.t3/ssh-tunnels/*/pid; do
+T3_OLD_PIDS=""
+for T3_PID_FILE in "$HOME"/.t3/ssh-launch/*/pid "$HOME"/.t3/userdata/ssh-*.pid "$HOME"/.t3/runtime/ssh-*.pid "$HOME"/.t3/ssh-tunnels/*/pid; do
   if [ -f "$T3_PID_FILE" ]; then
     T3_OLD_PID="$(cat "$T3_PID_FILE" 2>/dev/null || true)"
     if [ -n "$T3_OLD_PID" ] && kill -0 "$T3_OLD_PID" 2>/dev/null; then
       kill "$T3_OLD_PID" 2>/dev/null || true
+      T3_OLD_PIDS="$T3_OLD_PIDS $T3_OLD_PID"
     fi
   fi
 done
@@ -1380,9 +1390,39 @@ if command -v ps >/dev/null 2>&1; then
   for T3_OLD_PID in $(ps -eo pid=,args= 2>/dev/null | awk -v target="$T3_RUNTIME_DIR/t3" 'index($0, target) > 0 { print $1 }'); do
     if [ "$T3_OLD_PID" != "$$" ]; then
       kill "$T3_OLD_PID" 2>/dev/null || true
+      T3_OLD_PIDS="$T3_OLD_PIDS $T3_OLD_PID"
     fi
   done
 fi
+if [ -n "$T3_OLD_PIDS" ]; then
+  T3_STOP_WAITED=0
+  while [ "$T3_STOP_WAITED" -lt 20 ]; do
+    T3_STILL_ALIVE=0
+    for T3_OLD_PID in $T3_OLD_PIDS; do
+      if kill -0 "$T3_OLD_PID" 2>/dev/null; then
+        T3_STILL_ALIVE=1
+        break
+      fi
+    done
+    [ "$T3_STILL_ALIVE" -eq 0 ] && break
+    T3_STOP_WAITED=$((T3_STOP_WAITED + 1))
+    sleep 0.1
+  done
+  for T3_OLD_PID in $T3_OLD_PIDS; do
+    if kill -0 "$T3_OLD_PID" 2>/dev/null; then
+      kill -9 "$T3_OLD_PID" 2>/dev/null || true
+    fi
+  done
+  sleep 0.2
+fi
+for T3_LAUNCH_DIR in "$HOME"/.t3/ssh-launch/*; do
+  if [ -f "$T3_LAUNCH_DIR/pid" ]; then
+    T3_OLD_PID="$(cat "$T3_LAUNCH_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$T3_OLD_PID" ] && ! kill -0 "$T3_OLD_PID" 2>/dev/null; then
+      rm -f "$T3_LAUNCH_DIR/pid" "$T3_LAUNCH_DIR/port" "$T3_LAUNCH_DIR/managed"
+    fi
+  fi
+done
 rm -rf "$T3_RUNTIME_DIR"
 mv "$T3_STAGING" "$T3_RUNTIME_DIR"
 `;

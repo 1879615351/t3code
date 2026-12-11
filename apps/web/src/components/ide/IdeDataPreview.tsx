@@ -10,6 +10,8 @@ import { Spinner } from "~/components/ui/spinner";
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"]);
 const CSV_EXTENSIONS = new Set(["csv", "tsv"]);
 const LOG_EXTENSIONS = new Set(["log", "out", "err"]);
+const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "mdx", "mdown", "mkd"]);
+const HTML_EXTENSIONS = new Set(["html", "htm"]);
 
 function extOf(path: string): string {
   const dot = path.lastIndexOf(".");
@@ -26,6 +28,25 @@ export function isIdeCsvPath(path: string): boolean {
 
 export function isIdeLogPath(path: string): boolean {
   return LOG_EXTENSIONS.has(extOf(path));
+}
+
+export function isIdeMarkdownPath(path: string): boolean {
+  return MARKDOWN_EXTENSIONS.has(extOf(path));
+}
+
+export function isIdeHtmlPath(path: string): boolean {
+  return HTML_EXTENSIONS.has(extOf(path));
+}
+
+export function IdeHtmlPreview(props: { readonly title: string; readonly contents: string }) {
+  return (
+    <iframe
+      title={props.title}
+      srcDoc={props.contents}
+      sandbox="allow-scripts"
+      className="h-full w-full border-0 bg-background"
+    />
+  );
 }
 
 export function IdeImagePreview(props: {

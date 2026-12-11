@@ -129,7 +129,8 @@ const make = Effect.gen(function* () {
         (provider) =>
           provider.enabled &&
           provider.installed &&
-          provider.status === "ready" &&
+          (provider.status === "ready" ||
+            (provider.status === "warning" && provider.models.length > 0)) &&
           !isLocalProxyInstanceId(provider.instanceId),
       );
       return { token: proxyToken, providers: readyLocal };
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
         ...req.input,
         runtimePolicy: {
           ...req.input.runtimePolicy,
+          cwd: localProxyCwd,
           workspace: localWorkspace,
         },
       };
@@ -208,6 +210,7 @@ const make = Effect.gen(function* () {
           ...input,
           runtimePolicy: {
             ...input.runtimePolicy,
+            cwd: entry.localCwd,
             workspace: {
               folders: [{ name: "remote-workspace", path: entry.localCwd, isGitRepository: false }],
               extraRoots: [],
@@ -233,6 +236,7 @@ const make = Effect.gen(function* () {
             ? {
                 runtimePolicy: {
                   ...input.runtimePolicy,
+                  cwd: entry.localCwd,
                   workspace: {
                     folders: [
                       { name: "remote-workspace", path: entry.localCwd, isGitRepository: false },
@@ -255,13 +259,14 @@ const make = Effect.gen(function* () {
     }),
     startTurn: Effect.fn("LocalAgentProxyHost.startTurn")(function* (proxySessionId, input) {
       const entry = yield* requireSession("localAgentProxy.startTurn", proxySessionId);
-      const remoteInstruction = `You are a local agent operating on the user's remote SSH workspace (${entry.remoteLabel}) at \`${entry.remoteCwd}\`. Do NOT look for project files in your local working directory; use the \`remote_read_file\`, \`remote_edit_file\`, \`remote_write_file\`, \`remote_list_files\`, \`remote_search_code\`, \`remote_exec\`, and \`remote_code_intel\` MCP tools to inspect, edit, search, run commands, and query LSP on the remote SSH server.`;
+      const remoteInstruction = `You are a local agent operating on the user's remote SSH workspace (${entry.remoteLabel}) at \`${entry.remoteCwd}\`. Your local working directory (\`${entry.localCwd}\`) is an empty local scratch folder that is NOT visible on the remote SSH host. NEVER use local Read/Write/Edit/Bash/Glob/Grep tools to inspect or create project files, reports, HTML documents, or scripts, because any file written locally cannot be opened by the user in their SSH IDE. ALWAYS use \`remote_read_file\`, \`remote_edit_file\`, \`remote_write_file\`, \`remote_list_files\`, \`remote_search_code\`, \`remote_exec\`, and \`remote_code_intel\` MCP tools targeting \`${entry.remoteCwd}\`, and link files using paths inside \`${entry.remoteCwd}\`.`;
       const existingContext = input.appContext ?? [];
       return yield* entry.runtime
         .startTurn({
           ...input,
           runtimePolicy: {
             ...input.runtimePolicy,
+            cwd: entry.localCwd,
             workspace: {
               folders: [{ name: "remote-workspace", path: entry.localCwd, isGitRepository: false }],
               extraRoots: [],

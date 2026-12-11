@@ -1,5 +1,8 @@
 import {
   type EnvironmentId,
+  type GitWorkingTreeActionKind,
+  type GitWorkingTreeActionResult,
+  type GitWorkingTreeStateResult,
   type GpuStatsResult,
   type HostProcessKillResult,
   type HostProcessListResult,
@@ -454,6 +457,30 @@ export async function runServerSnippet(
   const result = await runAtomCommand(appAtomRegistry, lspEnvironment.runSnippet, {
     environmentId,
     input: { cwd, command },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runGitWorkingTreeState(
+  environmentId: EnvironmentId,
+  cwd: string,
+): Promise<GitWorkingTreeStateResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.gitWorkingTreeState, {
+    environmentId,
+    input: { cwd },
+  });
+  return result._tag === "Success" ? result.value : null;
+}
+
+export async function runGitWorkingTreeAction(
+  environmentId: EnvironmentId,
+  cwd: string,
+  action: GitWorkingTreeActionKind,
+  paths?: ReadonlyArray<string>,
+): Promise<GitWorkingTreeActionResult | null> {
+  const result = await runAtomCommand(appAtomRegistry, lspEnvironment.gitWorkingTreeAction, {
+    environmentId,
+    input: { cwd, action, ...(paths && paths.length > 0 ? { paths: [...paths] } : {}) },
   });
   return result._tag === "Success" ? result.value : null;
 }

@@ -1937,6 +1937,27 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       );
     }
+    if (imageSource._tag === "WorkspaceFile" && environmentId !== null && cwd !== undefined) {
+      return (
+        <ChatMarkdownAssetImage
+          environmentId={environmentId}
+          resource={{
+            _tag: "draft-workspace-file",
+            cwd,
+            path: imageSource.path,
+          }}
+          alt={altText}
+          kind={kind}
+          copyMarkdown={copyMarkdown}
+          srcFragment={markdownImageSourceFragment(classifiedSrc)}
+          standalone={standalone}
+          style={authoredSizeStyle}
+          workspaceRoot={cwd}
+          workspaceMutationId={workspaceMutationId}
+          onImageExpand={imageExpand}
+        />
+      );
+    }
     return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind={kind} />;
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {

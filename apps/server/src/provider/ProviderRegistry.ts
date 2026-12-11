@@ -529,6 +529,21 @@ export const layer = Layer.effect(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
       PubSub.shutdown,
     );
+    const remoteLocalProxy = Option.getOrUndefined(
+      yield* Effect.serviceOption(RemoteLocalProxyStore.RemoteLocalProxyStore),
+    );
+    const mergeWithProxied = Effect.fnUntraced(function* (
+      localProviders: ReadonlyArray<ServerProvider>,
+    ) {
+      if (!remoteLocalProxy) return localProviders;
+      const proxied = yield* remoteLocalProxy.getProxiedProviders;
+      return proxied.length === 0 ? localProviders : [...localProviders, ...proxied];
+    });
+    const publishProviders = (localProviders: ReadonlyArray<ServerProvider>) =>
+      mergeWithProxied(localProviders).pipe(
+        Effect.flatMap((merged) => PubSub.publish(changesPubSub, merged)),
+        Effect.asVoid,
+      );
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
@@ -721,7 +736,7 @@ export const layer = Layer.effect(
         }
         if (options?.publish !== false) {
           // A newer upsert may have committed and published during the cache write; never republish an older array.
-          yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
+          yield* publishProviders(yield* Ref.get(providersRef));
         }
       }
 
@@ -1165,7 +1180,7 @@ export const layer = Layer.effect(
             },
           );
           if (haveProvidersChanged(previousProviders, providers)) {
-            yield* PubSub.publish(changesPubSub, providers);
+            yield* publishProviders(providers);
           }
         }
 
@@ -1246,7 +1261,7 @@ export const layer = Layer.effect(
           },
         );
         if (haveProvidersChanged(previousProviders, providers)) {
-          yield* PubSub.publish(changesPubSub, providers);
+          yield* publishProviders(providers);
         }
         yield* Ref.update(maintenanceActionStatesRef, (previous) => {
           const next = new Map(previous);
@@ -1306,7 +1321,7 @@ export const layer = Layer.effect(
       }).pipe(
         Effect.tap(([previousProviders, nextProviders]) =>
           haveProvidersChanged(previousProviders, nextProviders)
-            ? PubSub.publish(changesPubSub, nextProviders)
+            ? publishProviders(nextProviders)
             : Effect.void,
         ),
         Effect.map(([, nextProviders]) => nextProviders),
@@ -1623,16 +1638,6 @@ export const layer = Layer.effect(
       if (instance) yield* refreshOneUsage(instance, fresh);
     });
 
-    const remoteLocalProxy = Option.getOrUndefined(
-      yield* Effect.serviceOption(RemoteLocalProxyStore.RemoteLocalProxyStore),
-    );
-    const mergeWithProxied = Effect.fnUntraced(function* (
-      localProviders: ReadonlyArray<ServerProvider>,
-    ) {
-      if (!remoteLocalProxy) return localProviders;
-      const proxied = yield* remoteLocalProxy.getProxiedProviders;
-      return proxied.length === 0 ? localProviders : [...localProviders, ...proxied];
-    });
     if (remoteLocalProxy) {
       yield* remoteLocalProxy.changes.pipe(
         Stream.runForEach((proxied) =>

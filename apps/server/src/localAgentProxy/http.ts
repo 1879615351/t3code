@@ -1,23 +1,25 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as LocalAgentProxyHost from "./LocalAgentProxyHost.ts";
-import { LOCAL_PROXY_TOKEN_HEADER } from "./RemoteLocalProxyStore.ts";
+import {
+  decodeProxyJson,
+  encodeProxyJson,
+  LOCAL_PROXY_TOKEN_HEADER,
+} from "./RemoteLocalProxyStore.ts";
 
 const encoder = new TextEncoder();
 
 function encodeJson(value: unknown): string {
-  return JSON.stringify(value);
+  return encodeProxyJson(value);
 }
 
 function parseJsonObject<T>(raw: string): T | null {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
+  return decodeProxyJson<T>(raw);
 }
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -65,14 +67,21 @@ const sessionEventsRoute = HttpRouter.add(
     const sessionId = params.sessionId ?? "";
     const stream = yield* host.getEventStream(sessionId);
     if (!stream) return jsonResponse({ error: "Session not found." }, 404);
+    const heartbeat = Stream.fromSchedule(Schedule.spaced(Duration.seconds(15))).pipe(
+      Stream.map(() => encoder.encode("\n")),
+    );
     const byteStream = stream.pipe(
       Stream.map((event) => encoder.encode(`${encodeJson(event)}\n`)),
       Stream.catch(() => Stream.empty),
+      Stream.merge(heartbeat, { haltStrategy: "left" }),
     );
     return HttpServerResponse.stream(byteStream, {
       status: 200,
       contentType: "application/x-ndjson",
-      headers: { "cache-control": "no-cache" },
+      headers: {
+        "cache-control": "no-cache",
+        "x-accel-buffering": "no",
+      },
     });
   }),
 );

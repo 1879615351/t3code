@@ -213,6 +213,10 @@ import {
   LspSignatureHelpResult,
   LspWorkspaceSymbolsInput,
   LspWorkspaceSymbolsResult,
+  GitWorkingTreeActionInput,
+  GitWorkingTreeActionResult,
+  GitWorkingTreeStateInput,
+  GitWorkingTreeStateResult,
   ServerRunSnippetInput,
   ServerRunSnippetResult,
   SystemStatsInput,
@@ -687,6 +691,8 @@ export const WS_METHODS = {
   serverKillProcess: "server.killProcess",
   lspGenerateCompileCommands: "lsp.generateCompileCommands",
   serverRunSnippet: "server.runSnippet",
+  serverGitWorkingTreeState: "server.gitWorkingTreeState",
+  serverGitWorkingTreeAction: "server.gitWorkingTreeAction",
   lspDiagnostics: "lsp.diagnostics",
   lspSubscribeEvents: "lsp.subscribeEvents",
 
@@ -2405,6 +2411,18 @@ const WsServerRunSnippetRpc = Rpc.make(WS_METHODS.serverRunSnippet, {
   error: Schema.Union([LspError, EnvironmentAuthorizationError]),
 });
 
+const WsServerGitWorkingTreeStateRpc = Rpc.make(WS_METHODS.serverGitWorkingTreeState, {
+  payload: GitWorkingTreeStateInput,
+  success: GitWorkingTreeStateResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGitWorkingTreeActionRpc = Rpc.make(WS_METHODS.serverGitWorkingTreeAction, {
+  payload: GitWorkingTreeActionInput,
+  success: GitWorkingTreeActionResult,
+  error: Schema.Union([LspError, EnvironmentAuthorizationError]),
+});
+
 const WsLspDiagnosticsRpc = Rpc.make(WS_METHODS.lspDiagnostics, {
   payload: LspDiagnosticsInput,
   success: LspDiagnosticsResult,
@@ -3251,6 +3269,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerKillProcessRpc,
   WsLspGenerateCompileCommandsRpc,
   WsServerRunSnippetRpc,
+  WsServerGitWorkingTreeStateRpc,
+  WsServerGitWorkingTreeActionRpc,
   WsLspDiagnosticsRpc,
   WsLspSubscribeEventsRpc,
   WsTerminalOpenRpc,

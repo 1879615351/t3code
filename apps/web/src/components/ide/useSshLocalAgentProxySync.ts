@@ -8,6 +8,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentPresentation } from "~/state/presentation";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
+import { serverEnvironment } from "~/state/server";
 import { usePreparedConnection } from "~/state/session";
 
 /**
@@ -17,6 +18,7 @@ import { usePreparedConnection } from "~/state/session";
  */
 export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): void {
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const primaryConfig = useAtomValue(serverEnvironment.configValueAtom(primaryEnvironmentId));
   const { presentation } = useEnvironmentPresentation(environmentId);
   const preparedOption = usePreparedConnection(environmentId);
   const reverseProxyPort = useSyncExternalStore(
@@ -24,6 +26,21 @@ export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): 
     () => (environmentId ? getSshReverseProxyPort(environmentId) : null),
     () => null,
   );
+
+  const primaryReadyProvidersKey = (primaryConfig?.providers ?? [])
+    .filter(
+      (provider) =>
+        provider.enabled &&
+        provider.installed &&
+        (provider.status === "ready" ||
+          (provider.status === "warning" && provider.models.length > 0)) &&
+        !provider.instanceId.startsWith("local-proxy__"),
+    )
+    .map(
+      (provider) =>
+        `${provider.instanceId}:${provider.displayName ?? ""}:${provider.models.length}`,
+    )
+    .join(",");
 
   const ssh =
     presentation?.entry.profile._tag === "Some" &&
@@ -43,6 +60,7 @@ export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): 
       !environmentId ||
       !primaryEnvironmentId ||
       environmentId === primaryEnvironmentId ||
+      !primaryReadyProvidersKey ||
       !ssh ||
       !isConnected ||
       reverseProxyPort === null
@@ -95,6 +113,7 @@ export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): 
   }, [
     environmentId,
     primaryEnvironmentId,
+    primaryReadyProvidersKey,
     ssh,
     isConnected,
     reverseProxyPort,

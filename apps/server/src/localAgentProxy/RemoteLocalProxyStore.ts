@@ -12,6 +12,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -135,16 +136,44 @@ const LOCAL_PROXY_CAPABILITIES: OrchestrationV2ProviderCapabilities = {
   },
 };
 
-function encodeJson(value: unknown): string {
-  return JSON.stringify(value);
+const DATE_TIME_UTC_MARKER = "__t3DateTimeUtc";
+
+export function encodeProxyJson(value: unknown): string {
+  return JSON.stringify(value, function (key, val) {
+    const raw =
+      this !== null && typeof this === "object" ? (this as Record<string, unknown>)[key] : val;
+    if (DateTime.isDateTime(raw)) {
+      return { [DATE_TIME_UTC_MARKER]: DateTime.formatIso(DateTime.toUtc(raw)) };
+    }
+    return val;
+  });
 }
 
-function parseJson<T>(raw: string): T | null {
+export function decodeProxyJson<T>(raw: string): T | null {
   try {
-    return JSON.parse(raw) as T;
+    return JSON.parse(raw, (_key, val) => {
+      if (
+        val !== null &&
+        typeof val === "object" &&
+        !Array.isArray(val) &&
+        Object.keys(val).length === 1 &&
+        typeof (val as Record<string, unknown>)[DATE_TIME_UTC_MARKER] === "string"
+      ) {
+        return DateTime.makeUnsafe((val as Record<string, string>)[DATE_TIME_UTC_MARKER]!);
+      }
+      return val;
+    }) as T;
   } catch {
     return null;
   }
+}
+
+function encodeJson(value: unknown): string {
+  return encodeProxyJson(value);
+}
+
+function parseJson<T>(raw: string): T | null {
+  return decodeProxyJson<T>(raw);
 }
 
 interface RegisteredProxyState {
@@ -262,7 +291,8 @@ const make = Effect.gen(function* () {
             cause: new Error("Local agent proxy is no longer connected."),
           });
         }
-        const remoteCwd = input.runtimePolicy.workspace?.folders[0]?.path ?? "";
+        const remoteCwd =
+          input.runtimePolicy.cwd ?? input.runtimePolicy.workspace?.folders[0]?.path ?? "";
         const opened = yield* postProxyJson<{
           readonly proxySessionId: string;
           readonly providerSession: OrchestrationV2ProviderSession;
@@ -308,34 +338,56 @@ const make = Effect.gen(function* () {
         const scope = yield* Scope.Scope;
 
         // Stream NDJSON events from the local t3 server back into the remote session queue.
+        // Reconnect on transient transport drops while the session scope remains alive so idle
+        // SSH reverse-tunnel blips never spuriously fail the session with an unexpected stream close.
         const eventRequest = HttpClientRequest.get(
           `${current.proxyBaseUrl}/api/local-agent-proxy/sessions/${encodeURIComponent(proxySessionId)}/events`,
         ).pipe(HttpClientRequest.setHeader(LOCAL_PROXY_TOKEN_HEADER, current.proxyToken));
 
-        const eventFiber = yield* httpClient.execute(eventRequest).pipe(
-          Effect.flatMap((response) => {
-            let buffer = "";
-            return response.stream.pipe(
-              Stream.decodeText(),
-              Stream.runForEach((chunk) =>
-                Effect.gen(function* () {
-                  buffer += chunk;
-                  let newlineIndex = buffer.indexOf("\n");
-                  while (newlineIndex >= 0) {
-                    const line = buffer.slice(0, newlineIndex).trim();
-                    buffer = buffer.slice(newlineIndex + 1);
-                    if (line.length > 0) {
-                      const event = parseJson<ProviderAdapter.ProviderAdapterV2Event>(line);
-                      if (event !== null) {
-                        yield* Queue.offer(eventsQueue, event);
+        const eventFiber = yield* Effect.gen(function* () {
+          let consecutiveFailures = 0;
+          while (consecutiveFailures < 5) {
+            const outcome = yield* httpClient.execute(eventRequest).pipe(
+              Effect.flatMap((response) => {
+                if (response.status === 401 || response.status === 404) {
+                  return Effect.succeed("closed" as const);
+                }
+                if (response.status >= 400) {
+                  return Effect.succeed("retry" as const);
+                }
+                consecutiveFailures = 0;
+                let buffer = "";
+                return response.stream.pipe(
+                  Stream.decodeText(),
+                  Stream.runForEach((chunk) =>
+                    Effect.gen(function* () {
+                      buffer += chunk;
+                      let newlineIndex = buffer.indexOf("\n");
+                      while (newlineIndex >= 0) {
+                        const line = buffer.slice(0, newlineIndex).trim();
+                        buffer = buffer.slice(newlineIndex + 1);
+                        if (line.length > 0) {
+                          const event = parseJson<ProviderAdapter.ProviderAdapterV2Event>(line);
+                          if (event !== null) {
+                            yield* Queue.offer(eventsQueue, event);
+                          }
+                        }
+                        newlineIndex = buffer.indexOf("\n");
                       }
-                    }
-                    newlineIndex = buffer.indexOf("\n");
-                  }
-                }),
-              ),
+                    }),
+                  ),
+                  Effect.as("retry" as const),
+                );
+              }),
+              Effect.catchCause(() => Effect.succeed("retry" as const)),
             );
-          }),
+            if (outcome === "closed") {
+              break;
+            }
+            consecutiveFailures += 1;
+            yield* Effect.sleep(Duration.seconds(Math.min(consecutiveFailures, 3)));
+          }
+        }).pipe(
           Effect.ensuring(Queue.end(eventsQueue).pipe(Effect.ignore)),
           Effect.ignore,
           Effect.forkIn(scope),
@@ -553,7 +605,8 @@ const make = Effect.gen(function* () {
           (provider) =>
             provider.enabled &&
             provider.installed &&
-            provider.status === "ready" &&
+            (provider.status === "ready" ||
+              (provider.status === "warning" && provider.models.length > 0)) &&
             !isLocalProxyInstanceId(provider.instanceId),
         )
         .map((provider) => ({
@@ -562,7 +615,7 @@ const make = Effect.gen(function* () {
           displayName: `${provider.displayName ?? provider.driver} (Local)`,
           enabled: true,
           installed: true,
-          status: "ready" as const,
+          status: provider.status === "warning" ? ("warning" as const) : ("ready" as const),
         }));
 
       state = {

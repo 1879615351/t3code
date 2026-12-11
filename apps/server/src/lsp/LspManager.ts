@@ -2,6 +2,11 @@
 import * as NodeOS from "node:os";
 
 import {
+  type GitWorkingTreeActionInput,
+  type GitWorkingTreeActionResult,
+  type GitWorkingTreeFileEntry,
+  type GitWorkingTreeStateInput,
+  type GitWorkingTreeStateResult,
   type GpuDeviceMetrics,
   type GpuStatsResult,
   type HostProcessEntry,
@@ -172,6 +177,12 @@ export class LspManager extends Context.Service<
     readonly runSnippet: (
       input: ServerRunSnippetInput,
     ) => Effect.Effect<ServerRunSnippetResult, LspError>;
+    readonly gitWorkingTreeState: (
+      input: GitWorkingTreeStateInput,
+    ) => Effect.Effect<GitWorkingTreeStateResult, LspError>;
+    readonly gitWorkingTreeAction: (
+      input: GitWorkingTreeActionInput,
+    ) => Effect.Effect<GitWorkingTreeActionResult, LspError>;
     readonly diagnostics: (
       input: LspDiagnosticsInput,
     ) => Effect.Effect<LspDiagnosticsResult, LspError>;
@@ -1199,43 +1210,52 @@ const make = Effect.gen(function* () {
   );
 
   const getGpuStats: LspManager["Service"]["getGpuStats"] = Effect.gen(function* () {
-    const out = yield* spawner
-      .string(
-        ChildProcess.make("nvidia-smi", [
-          "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
-          "--format=csv,noheader,nounits",
-        ]),
-      )
-      .pipe(
-        Effect.timeoutOption(Duration.seconds(3)),
+    const queryArgs = [
+      "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
+      "--format=csv,noheader,nounits",
+    ];
+    let out: string | null = null;
+    for (const candidate of [
+      "nvidia-smi",
+      "/usr/bin/nvidia-smi",
+      "/usr/local/nvidia/bin/nvidia-smi",
+    ]) {
+      const result = yield* spawner.string(ChildProcess.make(candidate, queryArgs)).pipe(
+        Effect.timeoutOption(Duration.seconds(5)),
         Effect.map((opt) => (opt._tag === "Some" ? opt.value : null)),
         Effect.orElseSucceed(() => null),
       );
+      if (result && result.trim().length > 0) {
+        out = result;
+        break;
+      }
+    }
     if (!out) return { available: false, gpus: [] };
     const gpus: GpuDeviceMetrics[] = [];
     for (const line of out.split(/\r?\n/u)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       const parts = trimmed.split(",").map((p) => p.trim());
-      if (parts.length < 6) continue;
+      if (parts.length < 4) continue;
       const index = Number.parseInt(parts[0] ?? "", 10);
       const name = parts[1] ?? "";
-      const memoryUsedMiB = Number.parseFloat(parts[2] ?? "");
+      const rawMemoryUsed = Number.parseFloat(parts[2] ?? "");
       const memoryTotalMiB = Number.parseFloat(parts[3] ?? "");
-      const utilizationPercent = Number.parseFloat(parts[4] ?? "");
-      const temperatureC = Number.parseFloat(parts[5] ?? "");
+      const rawUtil = Number.parseFloat(parts[4] ?? "");
+      const rawTemp = Number.parseFloat(parts[5] ?? "");
       const powerDrawW = parts[6] !== undefined ? Number.parseFloat(parts[6]) : Number.NaN;
       if (
         !Number.isInteger(index) ||
         index < 0 ||
         !name ||
-        !Number.isFinite(memoryUsedMiB) ||
         !Number.isFinite(memoryTotalMiB) ||
-        !Number.isFinite(utilizationPercent) ||
-        !Number.isFinite(temperatureC)
+        memoryTotalMiB <= 0
       ) {
         continue;
       }
+      const memoryUsedMiB = Number.isFinite(rawMemoryUsed) ? Math.max(0, rawMemoryUsed) : 0;
+      const utilizationPercent = Number.isFinite(rawUtil) ? Math.min(100, Math.max(0, rawUtil)) : 0;
+      const temperatureC = Number.isFinite(rawTemp) ? rawTemp : 0;
       gpus.push({
         index,
         name,
@@ -1498,6 +1518,105 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const runGitArgs = Effect.fn("LspManager.runGitArgs")(function* (
+    cwd: string,
+    args: ReadonlyArray<string>,
+  ) {
+    const out = yield* spawner.string(ChildProcess.make("git", ["-C", cwd, ...args])).pipe(
+      Effect.timeoutOption(Duration.seconds(15)),
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : null)),
+      Effect.result,
+    );
+    if (out._tag === "Failure") {
+      return {
+        ok: false as const,
+        stdout: "",
+        error: out.failure instanceof Error ? out.failure.message : String(out.failure),
+      };
+    }
+    if (out.success === null) {
+      return { ok: false as const, stdout: "", error: "git command timed out." };
+    }
+    return { ok: true as const, stdout: out.success };
+  });
+
+  const gitWorkingTreeState: LspManager["Service"]["gitWorkingTreeState"] = Effect.fn(
+    "LspManager.gitWorkingTreeState",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("server.gitWorkingTreeState", input.cwd);
+    const res = yield* runGitArgs(canonicalCwd, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+    ]);
+    if (!res.ok) return { staged: [], unstaged: [] };
+    const staged: GitWorkingTreeFileEntry[] = [];
+    const unstaged: GitWorkingTreeFileEntry[] = [];
+    const tokens = res.stdout.split("\0");
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (!token || token.length < 4) continue;
+      const x = token[0] ?? " ";
+      const y = token[1] ?? " ";
+      const filePath = token.slice(3);
+      if (x === "R" || x === "C" || y === "R" || y === "C") {
+        // Rename/copy in porcelain -z emits the original path as the next NUL token.
+        i += 1;
+      }
+      if (!filePath.trim()) continue;
+      if (x === "?" && y === "?") {
+        unstaged.push({ path: filePath, status: "?", untracked: true });
+        continue;
+      }
+      if (x !== " " && x !== "!") {
+        staged.push({ path: filePath, status: x });
+      }
+      if (y !== " " && y !== "!") {
+        unstaged.push({ path: filePath, status: y });
+      }
+    }
+    return { staged, unstaged };
+  });
+
+  const gitWorkingTreeAction: LspManager["Service"]["gitWorkingTreeAction"] = Effect.fn(
+    "LspManager.gitWorkingTreeAction",
+  )(function* (input) {
+    const canonicalCwd = yield* assertWorkspaceBoundCwd("server.gitWorkingTreeAction", input.cwd);
+    const paths = (input.paths ?? []).filter((p) => p.trim().length > 0);
+    if (input.action === "stage") {
+      const args = paths.length > 0 ? ["add", "--", ...paths] : ["add", "-A"];
+      const res = yield* runGitArgs(canonicalCwd, args);
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
+    }
+    if (input.action === "unstage") {
+      const args = paths.length > 0 ? ["reset", "HEAD", "--", ...paths] : ["reset", "HEAD"];
+      const res = yield* runGitArgs(canonicalCwd, args);
+      if (res.ok) return { ok: true };
+      // Fallback for repositories with an unborn HEAD (initial commit not yet made).
+      const fallbackArgs =
+        paths.length > 0 ? ["rm", "--cached", "--", ...paths] : ["rm", "-r", "--cached", "."];
+      const fallback = yield* runGitArgs(canonicalCwd, fallbackArgs);
+      return fallback.ok ? { ok: true } : { ok: false, error: fallback.error };
+    }
+    // action === "discard"
+    if (paths.length > 0) {
+      const checkout = yield* runGitArgs(canonicalCwd, ["checkout", "--", ...paths]);
+      const clean = yield* runGitArgs(canonicalCwd, ["clean", "-fd", "--", ...paths]);
+      return checkout.ok || clean.ok
+        ? { ok: true }
+        : { ok: false, error: checkout.error || clean.error };
+    }
+    const checkoutAll = yield* runGitArgs(canonicalCwd, ["checkout", "--", "."]);
+    const cleanAll = yield* runGitArgs(canonicalCwd, ["clean", "-fd"]);
+    return checkoutAll.ok && cleanAll.ok
+      ? { ok: true }
+      : {
+          ok: false,
+          error: !checkoutAll.ok ? checkoutAll.error : !cleanAll.ok ? cleanAll.error : undefined,
+        };
+  });
+
   const diagnostics: LspManager["Service"]["diagnostics"] = Effect.fn("LspManager.diagnostics")(
     function* (input) {
       const canonicalCwd = yield* assertWorkspaceBoundCwd("lsp.diagnostics", input.cwd);
@@ -1558,6 +1677,8 @@ const make = Effect.gen(function* () {
     killProcess,
     generateCompileCommands,
     runSnippet,
+    gitWorkingTreeState,
+    gitWorkingTreeAction,
     diagnostics,
     subscribeEvents,
   });

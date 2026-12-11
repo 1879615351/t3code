@@ -1,6 +1,6 @@
 import type { EnvironmentId, GpuStatsResult } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CpuIcon, RefreshCwIcon } from "lucide-react";
+import { CpuIcon, MemoryStickIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -16,27 +16,43 @@ function formatGiB(mib: number): string {
 export function IdeGpuMonitorPopover(props: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const [stats, setStats] = useState<GpuStatsResult | null>(null);
+  const [scopedStats, setScopedStats] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly result: GpuStatsResult;
+  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes remote/local nvidia-smi once on environment mount and polls while popover is open
+  const stats =
+    scopedStats && scopedStats.environmentId === props.environmentId ? scopedStats.result : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls remote/local nvidia-smi periodically while GPU is available or environment is still connecting
   useEffect(() => {
     let cancelled = false;
-    const poll = () => {
-      void runServerGetGpuStats(props.environmentId).then((res) => {
-        if (!cancelled && res) setStats(res);
-      });
+    let timer: number | null = null;
+    const schedule = (delayMs: number) => {
+      if (cancelled) return;
+      timer = window.setTimeout(() => {
+        void poll();
+      }, delayMs);
     };
-    poll();
-    if (!open) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    const timer = window.setInterval(poll, 3_000);
+    const poll = async () => {
+      const res = await runServerGetGpuStats(props.environmentId);
+      if (cancelled) return;
+      if (res) {
+        setScopedStats({ environmentId: props.environmentId, result: res });
+        if (res.available && res.gpus.length > 0) {
+          schedule(open ? 3_000 : 10_000);
+        }
+      } else {
+        schedule(5_000);
+      }
+    };
+    void poll();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
     };
   }, [props.environmentId, open]);
 
@@ -44,9 +60,11 @@ export function IdeGpuMonitorPopover(props: { readonly environmentId: Environmen
     return null;
   }
 
-  const peakUtil = Math.max(...stats.gpus.map((g) => g.utilizationPercent));
+  const gpuCount = stats.gpus.length;
+  const peakUtil = Math.round(Math.max(...stats.gpus.map((g) => g.utilizationPercent)));
   const totalUsedMiB = stats.gpus.reduce((sum, g) => sum + g.memoryUsedMiB, 0);
   const totalMiB = stats.gpus.reduce((sum, g) => sum + g.memoryTotalMiB, 0);
+  const totalMemPct = totalMiB > 0 ? Math.min(100, Math.round((totalUsedMiB / totalMiB) * 100)) : 0;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -54,14 +72,24 @@ export function IdeGpuMonitorPopover(props: { readonly environmentId: Environmen
         render={
           <button
             type="button"
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-0.5 py-0.5 text-muted-foreground hover:text-foreground"
+            aria-label={gt`GPU monitor`}
           />
         }
       >
-        <CpuIcon className="size-3 shrink-0" />
-        <span className="font-mono">
-          GPU {stats.gpus.length}x · {Math.round(peakUtil)}% · {formatGiB(totalUsedMiB)}/
-          {formatGiB(totalMiB)}
+        <span className="flex shrink-0 items-center gap-1 rounded bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-accent">
+          <CpuIcon className="size-3 shrink-0" />
+          <span>
+            {gpuCount > 1
+              ? gt`GPU ${{ count: gpuCount }}x ${{ util: peakUtil }}%`
+              : gt`GPU ${{ util: peakUtil }}%`}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 rounded bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-accent">
+          <MemoryStickIcon className="size-3 shrink-0" />
+          <span>
+            VRAM {formatGiB(totalUsedMiB)}/{formatGiB(totalMiB)} ({totalMemPct}%)
+          </span>
         </span>
       </PopoverTrigger>
       <PopoverPopup align="end" side="top" className="w-80">
@@ -79,7 +107,9 @@ export function IdeGpuMonitorPopover(props: { readonly environmentId: Environmen
                 setRefreshing(true);
                 void runServerGetGpuStats(props.environmentId)
                   .then((res) => {
-                    if (res) setStats(res);
+                    if (res) {
+                      setScopedStats({ environmentId: props.environmentId, result: res });
+                    }
                   })
                   .finally(() => setRefreshing(false));
               }}
@@ -89,38 +119,59 @@ export function IdeGpuMonitorPopover(props: { readonly environmentId: Environmen
           </div>
           <ul className="space-y-2">
             {stats.gpus.map((gpu) => {
+              const utilPct = Math.min(100, Math.max(0, Math.round(gpu.utilizationPercent)));
               const memPct =
                 gpu.memoryTotalMiB > 0
                   ? Math.min(100, Math.round((gpu.memoryUsedMiB / gpu.memoryTotalMiB) * 100))
                   : 0;
+              const tempLabel = gpu.temperatureC > 0 ? `${Math.round(gpu.temperatureC)}°C` : null;
+              const powerLabel =
+                gpu.powerDrawW !== undefined ? `${Math.round(gpu.powerDrawW)}W` : null;
+              const telemetryLabel = [tempLabel, powerLabel].filter(Boolean).join(" · ");
               return (
                 <li
                   key={gpu.index}
-                  className="space-y-1 rounded border border-border/60 bg-muted/25 px-2.5 py-2"
+                  className="space-y-2 rounded border border-border/60 bg-muted/25 px-2.5 py-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate font-medium text-foreground">
                       #{gpu.index} {gpu.name}
                     </span>
-                    <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-                      {Math.round(gpu.temperatureC)}°C
-                      {gpu.powerDrawW !== undefined ? ` · ${Math.round(gpu.powerDrawW)}W` : ""}
-                    </span>
+                    {telemetryLabel ? (
+                      <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                        {telemetryLabel}
+                      </span>
+                    ) : null}
                   </div>
-                  <div className="flex items-center justify-between font-mono text-3xs text-muted-foreground">
-                    <span>
-                      <T>Util</T> {Math.round(gpu.utilizationPercent)}%
-                    </span>
-                    <span>
-                      VRAM {formatGiB(gpu.memoryUsedMiB)} / {formatGiB(gpu.memoryTotalMiB)} (
-                      {memPct}%)
-                    </span>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between font-mono text-3xs text-muted-foreground">
+                      <span>
+                        <T>GPU Util</T>
+                      </span>
+                      <span>{utilPct}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${utilPct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-primary transition-all"
-                      style={{ width: `${memPct}%` }}
-                    />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between font-mono text-3xs text-muted-foreground">
+                      <span>
+                        <T>VRAM</T>
+                      </span>
+                      <span>
+                        {formatGiB(gpu.memoryUsedMiB)} / {formatGiB(gpu.memoryTotalMiB)} ({memPct}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${memPct}%` }}
+                      />
+                    </div>
                   </div>
                 </li>
               );

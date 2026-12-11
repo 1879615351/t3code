@@ -166,5 +166,13 @@ export function createLspEnvironmentAtoms<R, E>(
       label: "environment-data:server:run-snippet",
       tag: WS_METHODS.serverRunSnippet,
     }),
+    gitWorkingTreeState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:git-working-tree-state",
+      tag: WS_METHODS.serverGitWorkingTreeState,
+    }),
+    gitWorkingTreeAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:git-working-tree-action",
+      tag: WS_METHODS.serverGitWorkingTreeAction,
+    }),
   };
 }

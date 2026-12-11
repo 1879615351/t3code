@@ -739,9 +739,24 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     setNavHistory({ key: workspaceKey, state: { entries: base.entries, index: nextIndex } });
     openTab(target.spec, false, target.line, false);
   });
-  const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) =>
-    openTab(isHostPath(path) ? ideExternalFileTab(path) : ideFileTab(path), preview, line),
-  );
+  const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) => {
+    const cleaned = path.replace(/^file:\/\//u, "");
+    const normalizedCwd = cwd.replace(/\/+$/u, "");
+    const relativeFromCwd =
+      normalizedCwd.length > 0 && cleaned.startsWith(`${normalizedCwd}/`)
+        ? cleaned.slice(normalizedCwd.length + 1)
+        : null;
+    if (relativeFromCwd !== null) {
+      openTab(ideFileTab(relativeFromCwd), preview, line);
+      return;
+    }
+    const trimmedRelative = cleaned.replace(/^\.\//u, "");
+    openTab(
+      isHostPath(cleaned) ? ideExternalFileTab(cleaned) : ideFileTab(trimmedRelative),
+      preview,
+      line,
+    );
+  });
   const openLocation = useStableCallback((location: LspLocation) =>
     openTab(
       location.external ? ideExternalFileTab(location.path) : ideFileTab(location.path),

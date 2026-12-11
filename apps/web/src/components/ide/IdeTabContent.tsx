@@ -54,6 +54,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type IdeDiffSide, type IdeTabSpec, useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 import { isMacPlatform } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { projectEnvironment } from "~/state/projects";
 import { reviewEnvironment } from "~/state/review";
 
@@ -83,12 +84,18 @@ import {
   ideSelectionDraft,
   type IdeSelectionSource,
 } from "./ideAgentActions";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import ChatMarkdown from "~/components/ChatMarkdown";
+import { fileMarkdownBaseDir } from "~/components/files/FileMarkdownPreview";
 import {
   IdeCsvTableView,
+  IdeHtmlPreview,
   IdeImagePreview,
   isIdeCsvPath,
+  isIdeHtmlPath,
   isIdeImagePath,
   isIdeLogPath,
+  isIdeMarkdownPath,
 } from "./IdeDataPreview";
 import { IdeLspInstallBanner } from "./IdeLspControls";
 import { shortRef } from "./idePaths";
@@ -585,10 +592,16 @@ function IdeFileTab(props: {
   const [editorView, setEditorView] = useState<EditorView | null>(null);
   const [selectedBlame, setSelectedBlame] = useState<IdeGitBlameLine | null>(null);
   const [csvTableMode, setCsvTableMode] = useState(() => isIdeCsvPath(relativePath));
+  const [markdownMode, setMarkdownMode] = useState<"preview" | "split" | "source">(() =>
+    isIdeMarkdownPath(relativePath) ? "preview" : "source",
+  );
+  const [htmlPreviewMode, setHtmlPreviewMode] = useState(() => isIdeHtmlPath(relativePath));
   const [followLog, setFollowLog] = useState(false);
   const isImage = isIdeImagePath(relativePath);
   const isCsv = isIdeCsvPath(relativePath);
   const isLog = isIdeLogPath(relativePath);
+  const isMarkdown = isIdeMarkdownPath(relativePath);
+  const isHtml = isIdeHtmlPath(relativePath);
   const file = useIdeFile(
     environmentId,
     cwd,
@@ -881,6 +894,59 @@ function IdeFileTab(props: {
           </div>
         </div>
       ) : null}
+      {isMarkdown ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>Markdown</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={markdownMode === "preview" ? "secondary" : "ghost"}
+              onClick={() => setMarkdownMode("preview")}
+            >
+              <T>Preview</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={markdownMode === "split" ? "secondary" : "ghost"}
+              onClick={() => setMarkdownMode("split")}
+            >
+              <T>Split</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={markdownMode === "source" ? "secondary" : "ghost"}
+              onClick={() => setMarkdownMode("source")}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {isHtml ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>HTML Preview</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={htmlPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setHtmlPreviewMode(true)}
+            >
+              <T>Preview</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={!htmlPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setHtmlPreviewMode(false)}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {isLog ? (
         <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
           <span className="text-muted-foreground">
@@ -898,6 +964,56 @@ function IdeFileTab(props: {
       {isCsv && csvTableMode ? (
         <div className="min-h-0 flex-1">
           <IdeCsvTableView path={relativePath} contents={file.contents} />
+        </div>
+      ) : isHtml && htmlPreviewMode ? (
+        <div className="min-h-0 flex-1">
+          <IdeHtmlPreview title={relativePath} contents={file.contents} />
+        </div>
+      ) : isMarkdown && markdownMode === "preview" ? (
+        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto bg-background">
+          <ChatMarkdown
+            text={maskMarkdownFrontmatter(file.contents)}
+            cwd={cwd}
+            imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
+            environmentId={environmentId}
+            workspaceMutationId={context.workspaceRevision}
+            className="mx-auto max-w-4xl px-6 py-5"
+          />
+        </div>
+      ) : isMarkdown && markdownMode === "split" ? (
+        <div className="flex min-h-0 flex-1">
+          <div
+            className="min-h-0 min-w-0 flex-1 border-r border-border/60"
+            onPointerDown={() => {
+              if (lsp.quickFixMenu) lsp.setQuickFixMenu(null);
+              if (lsp.editorContextMenu) lsp.setEditorContextMenu(null);
+            }}
+          >
+            <CodeMirrorEditor
+              cacheKey={`${workspaceKey}\u0000${tab.id}`}
+              path={relativePath}
+              contents={file.contents}
+              readOnly={!file.writable}
+              dark={context.dark}
+              reveal={reveal}
+              extensions={[selectionActions, lsp.extension, gitExtensions]}
+              onChange={handleChange}
+              onSave={handleSave}
+              onCursorChange={setIdeCursor}
+              onRevealHandled={consumeReveal}
+              onViewChange={setEditorView}
+            />
+          </div>
+          <div className="scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-auto bg-background">
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(file.contents)}
+              cwd={cwd}
+              imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
+              environmentId={environmentId}
+              workspaceMutationId={context.workspaceRevision}
+              className="mx-auto max-w-3xl px-5 py-4"
+            />
+          </div>
         </div>
       ) : (
         <div
@@ -1091,13 +1207,41 @@ function IdeReadOnlyTab(props: {
 }) {
   const { context, tab } = props;
   const gt = useGT();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const path = tab.kind === "external-file" ? tab.path : tab.relativePath;
   const ref = tab.kind === "file-revision" ? tab.ref : null;
   const [editorView, setEditorView] = useState<EditorView | null>(null);
+  const [htmlPreviewMode, setHtmlPreviewMode] = useState(() => isIdeHtmlPath(path));
+  const [markdownPreviewMode, setMarkdownPreviewMode] = useState(() => isIdeMarkdownPath(path));
+  const [csvTableMode, setCsvTableMode] = useState(() => isIdeCsvPath(path));
+  const isHtml = isIdeHtmlPath(path);
+  const isMarkdown = isIdeMarkdownPath(path);
+  const isCsv = isIdeCsvPath(path);
+  const isImage = isIdeImagePath(path);
+  const isLocalProxyArtifact =
+    tab.kind === "external-file" &&
+    (path.includes("/local-proxy-workspace/") || path.includes("\\local-proxy-workspace\\"));
+  const canFallbackToLocal =
+    tab.kind === "external-file" &&
+    primaryEnvironmentId !== null &&
+    primaryEnvironmentId !== context.environmentId;
+  const parentDir = (() => {
+    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    return slash > 0 ? path.slice(0, slash) : "/";
+  })();
+
   const external = useIdeFile(
     context.environmentId,
     context.cwd,
-    tab.kind === "external-file" ? path : null,
+    tab.kind === "external-file" && !isLocalProxyArtifact ? path : null,
+    null,
+  );
+  const shouldReadLocalFallback =
+    canFallbackToLocal && (isLocalProxyArtifact || external.missing || external.error !== null);
+  const localFallback = useIdeFile(
+    primaryEnvironmentId ?? context.environmentId,
+    parentDir,
+    shouldReadLocalFallback ? path : null,
     null,
   );
   const revision = useIdeFileAtRef(
@@ -1107,13 +1251,34 @@ function IdeReadOnlyTab(props: {
     ref,
     context.workspaceRevision,
   );
-  const file = tab.kind === "external-file" ? external : revision;
+  const usingLocalFallback =
+    shouldReadLocalFallback &&
+    (isLocalProxyArtifact || localFallback.contents !== null || localFallback.isPending);
+  const file =
+    tab.kind === "external-file" ? (usingLocalFallback ? localFallback : external) : revision;
+  const effectiveEnvironmentId =
+    usingLocalFallback && primaryEnvironmentId ? primaryEnvironmentId : context.environmentId;
+  const effectiveCwd = usingLocalFallback ? parentDir : context.cwd;
   const reveal = useRevealFor(context.workspaceKey, tab.id);
   const selectionActions = useSelectionActions(context, () => ({
     source: ref === null ? { path } : { path, ref },
     contents: file.contents ?? "",
   }));
-  const lsp = useIdeLspForFile(context, tab.kind === "external-file" ? path : "", editorView);
+  const lsp = useIdeLspForFile(
+    context,
+    tab.kind === "external-file" && !usingLocalFallback ? path : "",
+    editorView,
+  );
+  if (isImage && tab.kind === "external-file") {
+    return (
+      <IdeImagePreview
+        environmentId={effectiveEnvironmentId}
+        cwd={effectiveCwd}
+        relativePath={path}
+        workspaceRevision={context.workspaceRevision}
+      />
+    );
+  }
   if (file.contents === null) {
     if (file.isPending) return <TabLoading />;
     if (file.error) return <TabMessage tone="error">{file.error}</TabMessage>;
@@ -1141,25 +1306,119 @@ function IdeReadOnlyTab(props: {
     <div className="flex h-full min-h-0 flex-col">
       <ReadOnlyBanner>
         {ref === null
-          ? gt`${{ path }} (read-only)`
+          ? usingLocalFallback
+            ? gt`${{ path }} (local · read-only)`
+            : gt`${{ path }} (read-only)`
           : gt`${{ path }} at ${{ ref: shortRef(ref) }} (read-only)`}
       </ReadOnlyBanner>
-      <div className="min-h-0 flex-1">
-        <CodeMirrorEditor
-          cacheKey={`${context.workspaceKey}\u0000${tab.id}`}
-          path={path}
-          contents={file.contents}
-          readOnly
-          dark={context.dark}
-          reveal={reveal}
-          extensions={
-            tab.kind === "external-file" ? [selectionActions, lsp.extension] : selectionActions
-          }
-          onCursorChange={setIdeCursor}
-          onRevealHandled={consumeReveal}
-          onViewChange={setEditorView}
-        />
-      </div>
+      {isHtml ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>HTML Preview</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={htmlPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setHtmlPreviewMode(true)}
+            >
+              <T>Preview</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={!htmlPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setHtmlPreviewMode(false)}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {isMarkdown ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>Markdown</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={markdownPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setMarkdownPreviewMode(true)}
+            >
+              <T>Preview</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={!markdownPreviewMode ? "secondary" : "ghost"}
+              onClick={() => setMarkdownPreviewMode(false)}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {isCsv ? (
+        <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">
+          <span className="text-muted-foreground">
+            <T>CSV / TSV Preview</T>
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="micro"
+              variant={csvTableMode ? "secondary" : "ghost"}
+              onClick={() => setCsvTableMode(true)}
+            >
+              <T>Table</T>
+            </Button>
+            <Button
+              size="micro"
+              variant={!csvTableMode ? "secondary" : "ghost"}
+              onClick={() => setCsvTableMode(false)}
+            >
+              <T>Source</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {isHtml && htmlPreviewMode ? (
+        <div className="min-h-0 flex-1">
+          <IdeHtmlPreview title={path} contents={file.contents} />
+        </div>
+      ) : isMarkdown && markdownPreviewMode ? (
+        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto bg-background">
+          <ChatMarkdown
+            text={maskMarkdownFrontmatter(file.contents)}
+            cwd={effectiveCwd}
+            imageBaseDir={effectiveCwd}
+            environmentId={effectiveEnvironmentId}
+            workspaceMutationId={context.workspaceRevision}
+            className="mx-auto max-w-4xl px-6 py-5"
+          />
+        </div>
+      ) : isCsv && csvTableMode ? (
+        <div className="min-h-0 flex-1">
+          <IdeCsvTableView path={path} contents={file.contents} />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <CodeMirrorEditor
+            cacheKey={`${context.workspaceKey}\u0000${tab.id}`}
+            path={path}
+            contents={file.contents}
+            readOnly
+            dark={context.dark}
+            reveal={reveal}
+            extensions={
+              tab.kind === "external-file" && !usingLocalFallback
+                ? [selectionActions, lsp.extension]
+                : selectionActions
+            }
+            onCursorChange={setIdeCursor}
+            onRevealHandled={consumeReveal}
+            onViewChange={setEditorView}
+          />
+        </div>
+      )}
     </div>
   );
 }

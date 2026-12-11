@@ -453,6 +453,40 @@ export const ServerRunSnippetResult = Schema.Struct({
 });
 export type ServerRunSnippetResult = typeof ServerRunSnippetResult.Type;
 
+export const GitWorkingTreeFileEntry = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  status: TrimmedNonEmptyString,
+  untracked: Schema.optional(Schema.Boolean),
+});
+export type GitWorkingTreeFileEntry = typeof GitWorkingTreeFileEntry.Type;
+
+export const GitWorkingTreeStateInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type GitWorkingTreeStateInput = typeof GitWorkingTreeStateInput.Type;
+
+export const GitWorkingTreeStateResult = Schema.Struct({
+  staged: Schema.Array(GitWorkingTreeFileEntry),
+  unstaged: Schema.Array(GitWorkingTreeFileEntry),
+});
+export type GitWorkingTreeStateResult = typeof GitWorkingTreeStateResult.Type;
+
+export const GitWorkingTreeActionKind = Schema.Literals(["stage", "unstage", "discard"]);
+export type GitWorkingTreeActionKind = typeof GitWorkingTreeActionKind.Type;
+
+export const GitWorkingTreeActionInput = Schema.Struct({
+  cwd: NonBlankString,
+  action: GitWorkingTreeActionKind,
+  paths: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type GitWorkingTreeActionInput = typeof GitWorkingTreeActionInput.Type;
+
+export const GitWorkingTreeActionResult = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+});
+export type GitWorkingTreeActionResult = typeof GitWorkingTreeActionResult.Type;
+
 export const LspSubscribeEventsInput = Schema.Struct({
   cwd: NonBlankString,
 });

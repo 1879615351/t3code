@@ -1282,8 +1282,14 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  const isStaleEventStreamBanner =
+    threadErrorIsServerRuntimeError &&
+    typeof visibleThreadError === "string" &&
+    visibleThreadError.includes("The provider event stream closed unexpectedly") &&
+    activeThreadShell?.latestRun?.status !== "failed";
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError) ||
+    isStaleEventStreamBanner
       ? null
       : visibleThreadError;
 

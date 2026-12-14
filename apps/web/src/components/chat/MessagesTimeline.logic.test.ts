@@ -3766,3 +3766,103 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+describe("IDE conversation activity", () => {
+  const runId = RunId.make("ide-activity");
+  const createdAt = "2026-01-01T00:00:00Z";
+  const common = {
+    revealLatestWork: true,
+    latestRun: { runId, status: "running" as const, startedAt: createdAt, completedAt: null },
+    isWorking: true,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    timelineEntries: [
+      {
+        kind: "work",
+        id: "thought",
+        createdAt,
+        entry: {
+          id: "thought",
+          createdAt,
+          runId,
+          label: "Thinking",
+          tone: "thinking",
+          itemType: "reasoning",
+          detail: "Reviewing the project files",
+        },
+      },
+      {
+        kind: "work",
+        id: "command",
+        createdAt,
+        entry: {
+          id: "command",
+          createdAt,
+          runId,
+          label: "Ran ls",
+          tone: "tool",
+          itemType: "command_execution",
+          command: "ls",
+          toolLifecycleStatus: "completed",
+        },
+      },
+    ] satisfies TimelineEntry[],
+  };
+
+  it("reveals the latest reasoning summary and tool together and respects manual collapse", () => {
+    const rows = deriveMessagesTimelineRows(common);
+    const live = rows.find((row) => row.kind === "work-live");
+    expect(live?.expanded).toBe(true);
+    expect(
+      rows
+        .filter((row) => row.kind === "work")
+        .find((row) => row.isExpandedToolGroup)
+        ?.groupedEntries.map((e) => e.id),
+    ).toEqual(["thought", "command"]);
+    const dismissed = deriveMessagesTimelineRows({
+      ...common,
+      dismissedWorkGroupId: "work-group:thought",
+    });
+    expect(dismissed.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(false);
+  });
+
+  it("keeps the latest work accessible after completion without opening all previous turns", () => {
+    const done = {
+      ...common,
+      isWorking: false,
+      latestRun: { ...common.latestRun, status: "completed" as const, completedAt: createdAt },
+      timelineEntries: [
+        ...common.timelineEntries,
+        {
+          id: "answer",
+          kind: "message" as const,
+          createdAt,
+          message: {
+            id: "answer" as never,
+            role: "assistant" as const,
+            text: "Done",
+            runId,
+            createdAt,
+            updatedAt: createdAt,
+            streaming: false,
+          },
+        },
+      ],
+    };
+    const rows = deriveMessagesTimelineRows(done);
+    expect(rows.find((row) => row.kind === "turn-fold")?.expanded).toBe(true);
+    expect(rows.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(true);
+    for (const overrides of [
+      { dismissedWorkRunId: runId },
+      { revealLatestWork: false },
+      { toolCallVisibility: "zen" as const },
+      { toolCallVisibility: "hideAll" as const },
+    ]) {
+      expect(
+        deriveMessagesTimelineRows({ ...done, ...overrides }).some(
+          (row) => row.kind === "work" && row.isExpandedToolGroup,
+        ),
+      ).toBe(false);
+    }
+  });
+});

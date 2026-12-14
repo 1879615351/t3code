@@ -349,7 +349,19 @@ export default function SideThreadPane(props: {
               : "flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3"
           }
         >
-          {props.parentPanel.focusConversation ? null : (
+          {props.parentPanel.focusConversation ? (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="mr-auto min-w-0"
+              onClick={props.parentPanel.focusConversation}
+            >
+              <ArrowLeftIcon className="size-3 shrink-0" />
+              <span className="truncate">
+                <T>Back to main chat</T>
+              </span>
+            </Button>
+          ) : (
             <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
           )}
           <SharedTooltipTrigger

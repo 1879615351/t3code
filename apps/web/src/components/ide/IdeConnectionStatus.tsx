@@ -25,12 +25,14 @@ import { environmentSession, usePreparedConnection } from "~/state/session";
 import { useEnvironmentShellStatus } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { useSshStatusLabel } from "../desktop/SshProgress";
 import { useVisiblePoll } from "./useVisiblePoll";
 
 export function IdeConnectionStatus({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const messages = useMessages();
   const { presentation } = useEnvironmentPresentation(environmentId);
+  const sshStatus = useSshStatusLabel(presentation?.entry);
   const prepared = usePreparedConnection(environmentId);
   const shellStatus = useEnvironmentShellStatus(environmentId);
   const retry = useAtomCommand(environmentCatalog.retryNow);
@@ -90,7 +92,7 @@ export function IdeConnectionStatus({ environmentId }: { readonly environmentId:
       ? gt`Syncing…`
       : cached
         ? gt`Showing cached data`
-        : connectionStatusTitle(connection, messages);
+        : (sshStatus ?? connectionStatusTitle(connection, messages));
   const latency = sample?.key === key ? gt`${{ ms: sample.ms }} ms` : null;
   const host = connectionRouteLabelText(route, messages);
   const waiting = connection.phase === "connecting" || connection.phase === "reconnecting";
@@ -125,7 +127,7 @@ export function IdeConnectionStatus({ environmentId }: { readonly environmentId:
           <div className="font-medium wrap-anywhere">{entry.target.label}</div>
           <div className="font-mono text-3xs wrap-anywhere text-muted-foreground">{host}</div>
           <div className="wrap-anywhere">
-            {connection.error ? connectionStatusText(connection, messages) : status}
+            {sshStatus ?? (connection.error ? connectionStatusText(connection, messages) : status)}
           </div>
           {latency !== null ? (
             <div className="flex justify-between gap-2 tabular-nums">

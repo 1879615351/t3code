@@ -46,6 +46,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
+import { ensureWithProgress } from "./sshProgress";
 import { APP_VERSION } from "../branding";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
@@ -301,7 +302,7 @@ const ensureDesktopSshEnvironment = (
       }
       const localProxyTargetPort = resolveLocalBackendLoopbackPort(bridge);
       const setup = {
-        promise: bridge.ensureSshEnvironment(target, {
+        promise: ensureWithProgress(bridge, target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
           ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),
@@ -426,7 +427,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       const localProxyTargetPort = resolveLocalBackendLoopbackPort(bridge);
       const bootstrap = yield* Effect.tryPromise({
         try: () =>
-          bridge.ensureSshEnvironment(input.target, {
+          ensureWithProgress(bridge, input.target, {
             issuePairingToken: false,
             ...(!interactive ? { nonInteractive: true } : {}),
             ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),

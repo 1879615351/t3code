@@ -398,6 +398,8 @@ describe("rightPanelStore", () => {
     expect(state().activeSurfaceId).toBe("diff");
     expect(state().ideChatId).toBe("thread:child");
     store.selectIdeParent(refA);
+    expect(state().isOpen).toBe(true);
+    expect(state().activeSurfaceId).toBe("diff");
     expect(state().ideChatId).toBeUndefined();
     expect(state().surfaces.map((s) => s.id)).toContain("thread:child");
     store.activateSurface(refA, "thread:child");

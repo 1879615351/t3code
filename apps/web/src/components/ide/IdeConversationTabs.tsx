@@ -20,7 +20,6 @@ import { readLocalApi } from "~/localApi";
 import {
   type RightPanelSurface,
   useRightPanelStore,
-  isRightPanelOpen,
   selectThreadRightPanelState,
 } from "~/rightPanelStore";
 import { useQuietThreadShells } from "~/state/entities";
@@ -406,7 +405,7 @@ export function IdeConversationTabs(props: Props) {
     } else if (tab.id === threadId) {
       props.onActivate();
       return;
-    } else if (isRightPanelOpen(ref)) panel.close(ref);
+    } else panel.selectIdeParent(ref);
     if (tab.draftId) await navigate({ to: "/draft/$draftId", params: { draftId: tab.draftId } });
     else await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
@@ -499,6 +498,7 @@ export function IdeConversationTabs(props: Props) {
           recent={recent}
           hiddenCount={tabs.length - visible.length}
           attention={hiddenConversationStatus(tabs, visible)}
+          showSideChatAction={!props.active && !props.secondary}
           onSideChat={props.onSideChat}
           disabledReason={props.sideChatDisabledReason}
           onCloseSplit={props.split ? () => props.onSplit(null) : undefined}

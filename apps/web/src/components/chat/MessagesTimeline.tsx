@@ -250,6 +250,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  revealLatestWork?: boolean;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -391,6 +392,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
+  revealLatestWork = false,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -491,6 +493,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...timelineListStateFor(listIdentityKey),
     findOpenAtOpening: findOpen,
   }));
+  const [dismissedWorkRunId, dismissRun] = useState<RunId | null>(null);
+  const [dismissedWorkGroupId, dismissGroup] = useState<string | null>(null);
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
   );
@@ -520,6 +524,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ? timelineListStateFor(listIdentityKey)
     : listState;
   if (identityChanged) {
+    dismissRun(null);
+    dismissGroup(null);
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -553,11 +559,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
-  const onToggleTurnFold = (runId: RunId) => {
+  const onToggleTurnFold = (runId: RunId, open: boolean) => {
     preserveDisclosurePosition(`turn-fold:${runId}`);
+    if (revealLatestWork && runId === (runningRunId ?? latestRun?.runId))
+      dismissRun(open ? runId : null);
     setExpandedRunIds((existing) => {
       const next = new Set(existing);
-      if (next.has(runId)) {
+      if (open) {
         next.delete(runId);
       } else {
         next.add(runId);
@@ -565,11 +573,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+  const onToggleWorkGroup = (groupId: string, anchorKey: string, open: boolean) => {
     preserveDisclosurePosition(anchorKey, true);
+    if (revealLatestWork && open && !expandedWorkGroupIds.has(groupId)) dismissGroup(groupId);
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
-      if (next.has(groupId)) {
+      if (open) {
         next.delete(groupId);
       } else {
         next.add(groupId);
@@ -737,6 +746,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
+    revealLatestWork,
+    dismissedWorkGroupId,
+    dismissedWorkRunId,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
@@ -2187,7 +2199,7 @@ function WorkHistorySkeleton() {
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
-    ctx.onToggleTurnFold(row.runId),
+    ctx.onToggleTurnFold(row.runId, row.expanded),
   );
 
   return (

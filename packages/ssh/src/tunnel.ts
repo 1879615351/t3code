@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import type {
   DesktopSshEnvironmentBootstrap,
+  DesktopSshProgress,
   DesktopSshEnvironmentEnsureOptions,
   DesktopSshEnvironmentTarget,
   DesktopSshLspInput,
@@ -235,6 +236,24 @@ interface SshAuthAttemptInput<T> extends SshAuthOperationInput<T> {
   readonly promptCount: number;
   readonly authSecret: string | null;
 }
+
+// Per invocation, including simultaneous connections to different hosts. An
+// observer going away must never abort an upload or interrupt a running tunnel.
+export const SshConnectionProgress = Context.Reference<(progress: DesktopSshProgress) => void>(
+  "@t3tools/ssh/tunnel/ConnectionProgress",
+  { defaultValue: () => () => {} },
+);
+
+const reportProgress = (progress: DesktopSshProgress) =>
+  Effect.flatMap(SshConnectionProgress, (notify) =>
+    Effect.sync(() => {
+      try {
+        notify(progress);
+      } catch {
+        /* A closing renderer may detach during the send. */
+      }
+    }),
+  );
 
 export interface SshEnvironmentManagerShape {
   readonly ensureEnvironment: (
@@ -1678,19 +1697,24 @@ function buildRemoteUploadInstallScript(input: {
 const archiveInfo = Effect.fn("ssh/tunnel.archiveInfo")(
   function* (file: string, bundled: boolean) {
     const fileSystem = yield* FileSystem.FileSystem;
-    const digestService = yield* Digest.Digest;
     const checksum = bundled
       ? yield* fileSystem.readFileString(`${file}.sha256`).pipe(Effect.orElseSucceed(() => ""))
       : "";
     const size = (yield* fileSystem.stat(file)).size;
-    const sha256 = EXACT_SHA256.test(checksum.trim())
-      ? checksum.trim()
-      : yield* digestService.digestHex(Digest.sha256, yield* fileSystem.readFile(file));
-    return {
-      sha256,
-      size: Number(size),
-      stream: fileSystem.stream(file, { chunkSize: 256 * 1024 }),
-    };
+    // Explicit and legacy archives may be hundreds of MB. Hash incrementally,
+    // then reopen the cold stream for transfer only when the remote needs it.
+    const stream = fileSystem.stream(file, { chunkSize: 256 * 1024 });
+    let sha256 = checksum.trim();
+    if (!EXACT_SHA256.test(sha256)) {
+      const hash = NodeCrypto.createHash("sha256");
+      yield* Stream.runForEach(stream, (chunk) =>
+        Effect.sync(() => {
+          hash.update(chunk);
+        }),
+      );
+      sha256 = hash.digest("hex");
+    }
+    return { sha256, size: Number(size), stream };
   },
   (effect, file) =>
     effect.pipe(
@@ -1883,6 +1907,7 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
         stdout: "",
       });
     }
+    yield* reportProgress({ phase: "checking" });
     const probeResult = yield* runSshCommand(target, {
       remoteCommandArgs: ["sh", "-s"],
       stdin: buildRemoteUploadProbeScript(archiveVersion),
@@ -1939,6 +1964,7 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
       const archive = yield* archiveInfo(localArchivePath, !explicitPath);
       const cacheSha256 = archive.sha256;
       if (!probe.ready || probe.installedSha256 !== cacheSha256) {
+        yield* reportProgress({ phase: "preparing" });
         const sourceArchiveName = pathService.basename(localArchivePath);
         const targetArchivePath = localArchivePath;
         yield* Effect.scoped(
@@ -1964,6 +1990,21 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
                 expectedSha256: transfer.expectedSha256,
               },
             );
+            const total = transfer.size;
+            let sent = 0;
+            let percent = 0;
+            yield* reportProgress({ phase: "uploading", sent, total });
+            // Count the stream after any gzip fallback, without reading the file twice.
+            const upload = transfer.stream.pipe(
+              Stream.tap((chunk) => {
+                sent += chunk.byteLength;
+                const next = Math.floor((sent * 100) / Math.max(total, 1));
+                if (next <= percent) return Effect.void;
+                percent = next;
+                return reportProgress({ phase: "uploading", sent, total });
+              }),
+              Stream.onEnd(reportProgress({ phase: "installing" })),
+            );
             yield* runSshCommand(target, {
               remoteCommandArgs: [
                 "sh",
@@ -1977,7 +2018,7 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
                   }),
                 ),
               ],
-              stdin: transfer.stream,
+              stdin: upload,
               timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
               ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
               ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -2012,6 +2053,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
   > {
     yield* ensureUploadedRemoteRuntime(target, input, runner);
+    yield* reportProgress({ phase: "starting" });
     const stateKey = yield* remoteStateKey(target);
     const validId = validLauncherId(launcherId);
     const launchArgs = validId === null ? stateKey : `${stateKey} ${validId}`;
@@ -2499,6 +2541,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   );
   yield* Effect.raceFirst(
     waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
+      Effect.andThen(reportProgress({ phase: "verifying" })),
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
@@ -2793,6 +2836,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       operation: (authOptions) =>
         launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
     });
+    yield* reportProgress({ phase: "forwarding" });
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2892,6 +2936,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const entry = tunnels.get(key) ?? null;
 
     if (entry !== null) {
+      yield* reportProgress({ phase: "verifying" });
       yield* Effect.logDebug("ssh.environment.tunnel.existing.check", {
         ...sshTargetLogFields(resolvedTarget),
         key,
@@ -3019,6 +3064,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     SshEnvironmentEffectError,
     SshEnvironmentEffectContext
   > {
+    yield* reportProgress({ phase: "resolving" });
     yield* Effect.logInfo("ssh.environment.ensure.start", {
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
@@ -3078,6 +3124,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           pending.retained = true;
         }
 
+        if (requestOptions?.issuePairingToken) yield* reportProgress({ phase: "pairing" });
         const pairingResult = requestOptions?.issuePairingToken
           ? yield* runWithSshAuth({
               key,

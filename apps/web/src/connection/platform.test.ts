@@ -1,3 +1,4 @@
+import { ensureWithProgress, readSshProgress } from "./sshProgress";
 import {
   AuthStandardClientScopes,
   EnvironmentId,
@@ -184,7 +185,11 @@ describe("desktop SSH pairing", () => {
       const provisioned = yield* Fiber.join(retry);
 
       expect(provisioned.bearerToken).toBe("bearer-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: true });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(
+        TARGET,
+        { issuePairingToken: true },
+        expect.any(Function),
+      );
       expect(exchange).toHaveBeenCalledExactlyOnceWith(
         SSH_BOOTSTRAP.httpBaseUrl,
         "abandoned-token",
@@ -273,10 +278,14 @@ describe("desktop SSH pairing", () => {
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
-        issuePairingToken: false,
-        nonInteractive: true,
-      });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(
+        TARGET,
+        {
+          issuePairingToken: false,
+          nonInteractive: true,
+        },
+        expect.any(Function),
+      );
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
     }),
   );
@@ -453,4 +462,25 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+it("isolates SSH progress across overlapping retries and clears failed requests", async () => {
+  const bridge = makeBridge([]);
+  const first = pendingSetup();
+  const second = pendingSetup();
+  const ensure = vi
+    .spyOn(bridge, "ensureSshEnvironment")
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const initial = ensureWithProgress(bridge, TARGET, {});
+  const retry = ensureWithProgress(bridge, TARGET, {});
+  ensure.mock.calls[1]![2]!({ phase: "uploading", sent: 32, total: 64 });
+  ensure.mock.calls[0]![2]!({ phase: "pairing" });
+  first.resolve(SSH_BOOTSTRAP);
+  await initial;
+  expect(readSshProgress(TARGET)?.progress).toEqual({ phase: "uploading", sent: 32, total: 64 });
+  expect(readSshProgress({ ...TARGET, port: 2222 })).toBeUndefined();
+  second.reject(new Error("failed"));
+  await expect(retry).rejects.toThrow("failed");
+  expect(readSshProgress(TARGET)).toBeUndefined();
 });

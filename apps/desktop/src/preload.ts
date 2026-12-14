@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  DesktopSshProgress,
 } from "@t3tools/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
@@ -207,13 +208,30 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
-  ensureSshEnvironment: async (target, options) =>
-    unwrapEnsureSshEnvironmentResult(
-      await ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, {
-        target,
-        ...(options === undefined ? {} : { options }),
-      }),
-    ),
+  ensureSshEnvironment: async (target, options, onProgress) => {
+    // @effect-diagnostics-next-line cryptoRandomUUID:off -- the sandboxed preload has Web Crypto and no Effect runtime
+    const progressId = onProgress ? crypto.randomUUID() : undefined;
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      id: string,
+      progress: DesktopSshProgress,
+    ) => {
+      if (id === progressId) onProgress?.(progress);
+    };
+    if (progressId) ipcRenderer.on(IpcChannels.SSH_CONNECTION_PROGRESS_CHANNEL, receive);
+    try {
+      return unwrapEnsureSshEnvironmentResult(
+        await ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, {
+          target,
+          ...(options === undefined ? {} : { options }),
+          ...(progressId ? { progressId } : {}),
+        }),
+      );
+    } finally {
+      if (progressId)
+        ipcRenderer.removeListener(IpcChannels.SSH_CONNECTION_PROGRESS_CHANNEL, receive);
+    }
+  },
   ensureSshLsp: (input) => ipcRenderer.invoke(IpcChannels.ENSURE_SSH_LSP_CHANNEL, input),
   listSshPortForwards: (target) =>
     ipcRenderer.invoke(IpcChannels.LIST_SSH_PORT_FORWARDS_CHANNEL, target),

@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import type { DesktopSshProgress } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1852,18 +1853,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           uploadArchiveDir: root,
         };
 
+        const progress: DesktopSshProgress[] = [];
+        const track = Effect.provideService(SshTunnel.SshConnectionProgress, (event) => {
+          progress.push(event);
+        });
         const first = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          track,
           Effect.provide(layer),
         );
         assert.isTrue(first.uploaded);
+        assert.deepStrictEqual(
+          progress.map((event) => event.phase),
+          ["checking", "preparing", "uploading", "uploading", "installing"],
+        );
+        const upload = progress.filter((event) => event.phase === "uploading");
+        assert.strictEqual(upload[0]?.sent, 0);
+        assert.isAbove(upload[1]!.total, 0);
+        assert.strictEqual(upload[1]?.sent, upload[1]?.total);
         assert.strictEqual(
           (yield* fs.readFileString(`${home}/.t3/runtime/versions/0.9.9/.archive-sha256`)).trim(),
           runtimeSha,
         );
         // Second call sees the cached zst SHA-256 and skips upload & transcoding.
+        progress.length = 0;
         const second = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          track,
           Effect.provide(layer),
         );
+        assert.deepStrictEqual(progress, [{ phase: "checking" }]);
         assert.isFalse(second.uploaded);
 
         assert.strictEqual(

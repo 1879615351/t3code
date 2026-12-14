@@ -30,7 +30,7 @@ export function agentPath(path: string, cwd: string) {
   return parts.filter((p) => p && p !== ".").join("/") || null;
 }
 
-export function agentEditPaths(item: AgentEdit, cwd: string) {
+function agentEditPaths(item: AgentEdit, cwd: string) {
   return (item.changes?.length ? item.changes.map((c) => c.path) : [item.fileName]).flatMap(
     (path) => agentPath(path, cwd) ?? [],
   );

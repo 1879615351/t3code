@@ -485,6 +485,21 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   reverseProxyPort: Schema.optionalKey(Schema.Number),
 });
 
+/** Progress is scoped to one invocation. Do not send host names, commands or credentials. */
+export type DesktopSshProgress =
+  | {
+      readonly phase:
+        | "resolving"
+        | "checking"
+        | "preparing"
+        | "installing"
+        | "starting"
+        | "forwarding"
+        | "verifying"
+        | "pairing";
+    }
+  | { readonly phase: "uploading"; readonly sent: number; readonly total: number };
+
 export interface DesktopSshPasswordPromptRequest {
   requestId: string;
   destination: string;
@@ -512,6 +527,7 @@ export type DesktopSshEnvironmentEnsureOptions =
   typeof DesktopSshEnvironmentEnsureOptionsSchema.Type;
 
 export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
+  progressId: Schema.optionalKey(Schema.String),
   target: DesktopSshEnvironmentTargetSchema,
   options: Schema.optionalKey(DesktopSshEnvironmentEnsureOptionsSchema),
 });
@@ -1239,6 +1255,7 @@ export interface DesktopBridge {
   ensureSshEnvironment: (
     target: DesktopSshEnvironmentTarget,
     options?: DesktopSshEnvironmentEnsureOptions,
+    onProgress?: (progress: DesktopSshProgress) => void,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   ensureSshLsp?: (input: DesktopSshLspInput) => Promise<DesktopSshLspResult>;
   listSshPortForwards?: (

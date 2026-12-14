@@ -1,3 +1,4 @@
+import { SshProgress } from "../desktop/SshProgress";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
@@ -138,6 +139,9 @@ export function AddEnvironmentDialog({
   const [savedBackendSshUploadArchivePath, setSavedBackendSshUploadArchivePath] = useState("");
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
+  const [connectingTarget, setConnectingTarget] = useState<DesktopSshEnvironmentTarget | null>(
+    null,
+  );
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
@@ -175,6 +179,7 @@ export function AddEnvironmentDialog({
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
+      setConnectingTarget(null);
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
@@ -191,6 +196,7 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    setConnectingTarget(target);
     const expected = routeTarget ?? prefill;
     const result = await connectSshEnvironment({
       target,
@@ -221,6 +227,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleAddSavedBackend = async () => {
+    if (isAddingSavedBackend) return;
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -336,6 +343,7 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    setConnectingTarget(null);
     setSavedBackendSshHost(target.alias);
     let resolved: DesktopSshEnvironmentTarget;
     try {
@@ -762,17 +770,7 @@ export function AddEnvironmentDialog({
             </div>
           ) : null}
         </div>
-        {isAddingSavedBackend ? (
-          <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
-            <span className="min-w-0 flex-1">
-              <T>
-                Connecting over SSH and preparing the remote t3 server (uploading or downloading
-                runtime on first connect)…
-              </T>
-            </span>
-          </div>
-        ) : null}
+        {isAddingSavedBackend ? <SshProgress target={connectingTarget} /> : null}
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
             <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>

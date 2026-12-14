@@ -29,7 +29,7 @@ import {
   AuthSessionState,
 } from "@t3tools/contracts";
 import { SshHttpBridgeError } from "@t3tools/ssh/errors";
-import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
+import { resolveLoopbackSshHttpBaseUrl, SshConnectionProgress } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
@@ -144,7 +144,7 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
   payload: DesktopSshEnvironmentEnsureInputSchema,
   result: DesktopSshEnvironmentEnsureResultSchema,
   handler: Effect.fn("desktop.ipc.sshEnvironment.ensureEnvironment")(function* (
-    { target, options },
+    { target, options, progressId },
     event,
   ) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
@@ -154,6 +154,10 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
         ? SshOnboardingClaims.watchDocument(renderer)
         : undefined;
     return yield* sshEnvironment.ensureEnvironment(target, options).pipe(
+      Effect.provideService(SshConnectionProgress, (progress) => {
+        if (!progressId || !renderer || renderer.isDestroyed()) return;
+        renderer.send(IpcChannels.SSH_CONNECTION_PROGRESS_CHANNEL, progressId, progress);
+      }),
       Effect.tap((bootstrap) => {
         const token = bootstrap.tunnelClaim;
         if (token === undefined) return Effect.void;

@@ -115,6 +115,7 @@ interface PickerProps {
   readonly activeKey: string;
   readonly recent: readonly string[];
   readonly actions: (tab: Conversation) => TabActions;
+  readonly showSideChatAction: boolean;
   readonly onSideChat: (() => void) | undefined;
   readonly disabledReason: string | null;
   readonly onCloseSplit: (() => void) | undefined;
@@ -330,38 +331,44 @@ function ConversationList({
           );
         })}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2">
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={!props.onSideChat}
-          aria-description={props.disabledReason ?? undefined}
-          onClick={() => {
-            props.dismiss();
-            props.onSideChat?.();
-          }}
-        >
-          <MessagesSquare />
-          <T>New side chat</T>
-        </Button>
-        {props.onCloseSplit ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              props.dismiss();
-              props.onCloseSplit?.();
-            }}
-          >
-            <Columns2 />
-            <T>Close split</T>
-          </Button>
-        ) : null}
-        {!props.onSideChat && props.disabledReason ? (
-          <span className="w-full px-1 text-3xs text-muted-foreground">{props.disabledReason}</span>
-        ) : null}
-      </div>
+      {props.showSideChatAction || props.onCloseSplit ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2">
+          {props.showSideChatAction ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={!props.onSideChat}
+              aria-description={props.disabledReason ?? undefined}
+              onClick={() => {
+                props.dismiss();
+                props.onSideChat?.();
+              }}
+            >
+              <MessagesSquare />
+              <T>New side chat</T>
+            </Button>
+          ) : null}
+          {props.onCloseSplit ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                props.dismiss();
+                props.onCloseSplit?.();
+              }}
+            >
+              <Columns2 />
+              <T>Close split</T>
+            </Button>
+          ) : null}
+          {props.showSideChatAction && !props.onSideChat && props.disabledReason ? (
+            <span className="w-full px-1 text-3xs text-muted-foreground">
+              {props.disabledReason}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

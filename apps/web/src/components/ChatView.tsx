@@ -4413,6 +4413,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  revealLatestWork={ideConversation || parentPanel?.focusConversation !== undefined}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -5131,7 +5132,12 @@ export default function ChatView(props: ChatViewProps) {
               }
               onChatAction={ideChatActionStable}
               onAskInSideChat={
-                sideChat.available && !sideChatDisabledReason ? ideAskInSideChatStable : null
+                !ide.chat &&
+                !(ide.secondary && splitTarget) &&
+                sideChat.available &&
+                !sideChatDisabledReason
+                  ? ideAskInSideChatStable
+                  : null
               }
               onOpenAgentChanges={diffAvailable ? openChangesFromThreadPanelStable : null}
               onForkConversation={latestForkableRun ? onForkLatestRunStable : null}

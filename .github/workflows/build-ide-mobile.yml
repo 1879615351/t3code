@@ -1,4 +1,4 @@
-name: Build IDE Mobile (Android APK / iOS Simulator)
+name: Build IDE Mobile (Android APK / iOS IPA)
 
 on:
   push:
@@ -10,14 +10,11 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/actions/setup-ci-deps/**"
+      - ".github/workflows/build-ide-mobile.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: build-ide-mobile-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -30,9 +27,12 @@ jobs:
             artifact: android-preview
           - platform: ios
             os: macos-latest
-            artifact: ios-simulator-arm64
+            artifact: ios-preview-ipa
     name: Build ${{ matrix.artifact }}
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: build-ide-mobile-${{ matrix.artifact }}-${{ github.ref }}
+      cancel-in-progress: false
     timeout-minutes: 90
     env:
       APP_VARIANT: preview
@@ -97,23 +97,56 @@ jobs:
           done
           ls -lh "$RUNNER_TEMP/packages"
 
-      - name: Package unsigned simulator app
+      # Real-device arm64 iOS release build packaged as an ad-hoc .ipa (entitlements preserved,
+      # ready for Sideloadly / AltStore / SideStore / TrollStore / developer re-signing).
+      - name: Package device IPA (arm64)
         if: matrix.platform == 'ios'
         working-directory: apps/mobile/ios
         run: |
+          set -euo pipefail
           pod install
-          xcodebuild -workspace T3CodePreview.xcworkspace -scheme T3CodePreview \
-            -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" -quiet \
-            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            DEAD_CODE_STRIPPING=YES STRIP_INSTALLED_PRODUCT=YES \
-            DEPLOYMENT_POSTPROCESSING=YES COPY_PHASE_STRIP=YES \
-            SWIFT_COMPILATION_MODE=wholemodule SWIFT_OPTIMIZATION_LEVEL=-O \
-            GCC_OPTIMIZATION_LEVEL=s DEBUG_INFORMATION_FORMAT=dwarf build
-          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/T3CodePreview.app"
+          xcodebuild archive \
+            -workspace T3CodePreview.xcworkspace \
+            -scheme T3CodePreview \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/T3CodePreview.xcarchive" \
+            -quiet \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            'CODE_SIGN_IDENTITY[sdk=iphoneos*]=-' \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            PROVISIONING_PROFILE_REQUIRED=NO \
+            PROVISIONING_PROFILE_SUPPORTED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM=ARK85ZXQ4Z \
+            AppIdentifierPrefix=ARK85ZXQ4Z. \
+            DEAD_CODE_STRIPPING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            COPY_PHASE_STRIP=YES \
+            SWIFT_COMPILATION_MODE=wholemodule \
+            SWIFT_OPTIMIZATION_LEVEL=-O \
+            GCC_OPTIMIZATION_LEVEL=s \
+            DEBUG_INFORMATION_FORMAT=dwarf
+          app="$RUNNER_TEMP/T3CodePreview.xcarchive/Products/Applications/T3CodePreview.app"
+          test -d "$app"
           test -s "$app/main.jsbundle"
-          mkdir -p "$RUNNER_TEMP/packages"
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/packages/T3CodePreview.app.zip"
+          platform_name="$(plutil -extract DTPlatformName raw "$app/Info.plist")"
+          test "$platform_name" = "iphoneos"
+          file "$app/T3CodePreview" | grep -q "arm64"
+          stage="$RUNNER_TEMP/ipa-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage/Payload" "$RUNNER_TEMP/packages"
+          cp -a "$app" "$stage/Payload/T3CodePreview.app"
+          ipa="$RUNNER_TEMP/packages/T3CodePreview-arm64.ipa"
+          (cd "$stage" && zip -r -9 -y -q "$ipa" Payload)
+          test -s "$ipa"
+          unzip -tq "$ipa" Payload/T3CodePreview.app/main.jsbundle
           ls -lh "$RUNNER_TEMP/packages"
 
       - name: Upload preview

@@ -179,17 +179,23 @@ async function packLsp(serverKey, source, archiveStem) {
       ],
       { cwd: repoRoot, stdio: "inherit" },
     );
-    const workers = Math.min(8, Math.max(1, NodeOS.cpus().length));
-    await NodeStreamPromises.pipeline(
-      NodeFS.createReadStream(rawTar),
-      NodeZlib.createZstdCompress({
-        params: {
-          [NodeZlib.constants.ZSTD_c_compressionLevel]: 19,
-          [NodeZlib.constants.ZSTD_c_nbWorkers]: workers,
-        },
-      }),
-      NodeFS.createWriteStream(archive),
+    const zstdCli = NodeChildProcess.spawnSync(
+      "zstd",
+      ["-T0", "-19", "--force", "-q", "-o", archive, rawTar],
+      { cwd: repoRoot, stdio: "inherit" },
     );
+    if (zstdCli.status !== 0) {
+      // Single-threaded fallback avoids Node 26's multi-worker ZstdCompress EOF stream race.
+      await NodeStreamPromises.pipeline(
+        NodeFS.createReadStream(rawTar),
+        NodeZlib.createZstdCompress({
+          params: {
+            [NodeZlib.constants.ZSTD_c_compressionLevel]: 19,
+          },
+        }),
+        NodeFS.createWriteStream(archive),
+      );
+    }
     await writeChecksum(archive);
     const legacyGz = NodePath.join(outputDir, `${archiveStem}.tar.gz`);
     NodeFS.rmSync(legacyGz, { force: true });

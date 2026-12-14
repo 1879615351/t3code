@@ -2,7 +2,6 @@
 /** Runtime archives must run without host Node, npm, or compilers. */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Zstd archive compression uses Node's built-in zlib stream pipeline.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Zstd archive compression uses Node's built-in zlib stream pipeline.
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
@@ -770,25 +769,51 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       ]),
       "tar",
     );
-    const workers = Math.min(8, Math.max(1, NodeOS.cpus().length));
-    const compressor = useZstd
-      ? NodeZlib.createZstdCompress({
-          params: {
-            [NodeZlib.constants.ZSTD_c_compressionLevel]: 19,
-            [NodeZlib.constants.ZSTD_c_nbWorkers]: workers,
-          },
-        })
-      : NodeZlib.createGzip({ level: 9 });
-    yield* Effect.tryPromise({
-      try: () =>
-        NodeStreamPromises.pipeline(
-          NodeFS.createReadStream(rawTarPath),
-          compressor,
-          NodeFS.createWriteStream(archivePath),
-        ),
-      catch: () =>
-        new CliArchiveCommandFailedError({ command: useZstd ? "zstd" : "gzip", exitCode: 1 }),
-    });
+    if (useZstd) {
+      // Prefer the native zstd CLI for multi-threaded level-19 speed; Node 26's built-in
+      // ZstdCompress hits ERR_STREAM_PUSH_AFTER_EOF when ZSTD_c_nbWorkers > 0, so the
+      // pure-Node fallback stays single-threaded.
+      const compressedWithCli = yield* runCommand(
+        ChildProcess.make("zstd", ["-T0", "-19", "--force", "-q", "-o", archivePath, rawTarPath]),
+        "zstd",
+      ).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!compressedWithCli) {
+        yield* Effect.tryPromise({
+          try: () =>
+            NodeStreamPromises.pipeline(
+              NodeFS.createReadStream(rawTarPath),
+              NodeZlib.createZstdCompress({
+                params: {
+                  [NodeZlib.constants.ZSTD_c_compressionLevel]: 19,
+                },
+              }),
+              NodeFS.createWriteStream(archivePath),
+            ),
+          catch: (cause) =>
+            new CliArchiveCommandFailedError({
+              command: `zstd (${cause instanceof Error ? cause.message : String(cause)})`,
+              exitCode: 1,
+            }),
+        });
+      }
+    } else {
+      yield* Effect.tryPromise({
+        try: () =>
+          NodeStreamPromises.pipeline(
+            NodeFS.createReadStream(rawTarPath),
+            NodeZlib.createGzip({ level: 9 }),
+            NodeFS.createWriteStream(archivePath),
+          ),
+        catch: (cause) =>
+          new CliArchiveCommandFailedError({
+            command: `gzip (${cause instanceof Error ? cause.message : String(cause)})`,
+            exitCode: 1,
+          }),
+      });
+    }
   } else {
     // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
     yield* runCommand(

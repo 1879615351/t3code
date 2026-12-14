@@ -14,7 +14,10 @@ permissions:
   contents: read
 
 jobs:
+  # Retry a missed Mac runner with a push titled "ci(macos-only): <source run id>".
+  # Append " [intel]" to cross-build the arm64 DMG on the Intel pool.
   build-bundle:
+    if: ${{ !startsWith(github.event.head_commit.message, 'ci(macos-only):') }}
     name: Build JS bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -159,7 +162,14 @@ jobs:
   build-macos-arm64:
     name: Build macOS arm64 (DMG)
     needs: [build-bundle, build-linux-x64]
-    runs-on: macos-latest
+    if: >-
+      !cancelled() &&
+      ((needs.build-bundle.result == 'success' && needs.build-linux-x64.result == 'success') ||
+       (needs.build-bundle.result == 'skipped' && startsWith(github.event.head_commit.message, 'ci(macos-only):')))
+    runs-on: ${{ startsWith(github.event.head_commit.message, 'ci(macos-only):') && contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-latest' }}
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -173,6 +183,30 @@ jobs:
           git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Validate source artifacts for macOS-only retry
+        id: reuse
+        if: needs.build-bundle.result == 'skipped'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          subject="$(git log -1 --format=%s)"
+          pattern='^ci\(macos-only\): ([0-9]+)( \[intel\])?$'
+          [[ "$subject" =~ $pattern ]] || { echo "::error::Expected a source run ID"; exit 1; }
+          run_id="${BASH_REMATCH[1]}"
+          source_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '
+            select(.event == "push" and .status == "completed" and .head_branch == "ide-dev" and
+                   .head_repository.id == .repository.id and .path == ".github/workflows/build-ide-desktop.yml")
+            | .head_sha')"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a completed ide-dev desktop run"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$source_sha"
+          git diff --quiet "$source_sha" HEAD -- . ':(exclude).github/workflows/build-ide-desktop.yml' || {
+            echo "::error::Source changed since run $run_id. Run a full build instead."
+            exit 1
+          }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -190,6 +224,8 @@ jobs:
         with:
           name: ide-js-bundle
           path: apps
+          github-token: ${{ steps.reuse.outputs.run_id && github.token || '' }}
+          run-id: ${{ steps.reuse.outputs.run_id || github.run_id }}
 
       - name: Restore web asset manifest
         shell: bash
@@ -205,6 +241,8 @@ jobs:
         with:
           name: server-archive-linux-x64
           path: apps/desktop/prod-resources/server-archives
+          github-token: ${{ steps.reuse.outputs.run_id && github.token || '' }}
+          run-id: ${{ steps.reuse.outputs.run_id || github.run_id }}
 
       - name: Build resource monitor
         shell: bash
@@ -217,6 +255,21 @@ jobs:
         run: |
           set -euo pipefail
           vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --skip-build --verbose
+
+      - name: Check packaged Apple Silicon binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d "$RUNNER_TEMP/dmg.XXXXXXXX")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          apps=("$mount"/*.app)
+          contents="${apps[0]}/Contents"
+          exe="$(plutil -extract CFBundleExecutable raw "$contents/Info.plist")"
+          for binary in "$contents/MacOS/$exe" "$contents/Resources/resource-monitor/t3-resource-monitor" "$contents/Resources/apple-speech/t3-apple-speech"; do
+            lipo -archs "$binary"
+            lipo -verify_arch arm64 "$binary"
+          done
 
       - name: Upload macOS arm64 DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

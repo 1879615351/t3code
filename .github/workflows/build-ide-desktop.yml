@@ -267,8 +267,9 @@ jobs:
           contents="${apps[0]}/Contents"
           exe="$(plutil -extract CFBundleExecutable raw "$contents/Info.plist")"
           for binary in "$contents/MacOS/$exe" "$contents/Resources/resource-monitor/t3-resource-monitor" "$contents/Resources/apple-speech/t3-apple-speech"; do
-            lipo -archs "$binary"
-            lipo -verify_arch arm64 "$binary"
+            archs="$(lipo -archs "$binary")"
+            echo "${binary##*/}: $archs"
+            [[ " $archs " == *" arm64 "* ]] || { echo "::error::Missing ARM64 slice in $binary"; exit 1; }
           done
 
       - name: Upload macOS arm64 DMG

@@ -97,8 +97,8 @@ jobs:
           done
           ls -lh "$RUNNER_TEMP/packages"
 
-      # Real-device arm64 iOS release build packaged as an ad-hoc .ipa (entitlements preserved,
-      # ready for Sideloadly / AltStore / SideStore / TrollStore / developer re-signing).
+      # Archive without a development certificate. The local signatures below retain
+      # entitlements for re-signing. Installation still needs device provisioning.
       - name: Package device IPA (arm64)
         if: matrix.platform == 'ios'
         working-directory: apps/mobile/ios
@@ -115,16 +115,8 @@ jobs:
             -quiet \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="-" \
-            'CODE_SIGN_IDENTITY[sdk=iphoneos*]=-' \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            PROVISIONING_PROFILE_REQUIRED=NO \
-            PROVISIONING_PROFILE_SUPPORTED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            DEVELOPMENT_TEAM=ARK85ZXQ4Z \
-            AppIdentifierPrefix=ARK85ZXQ4Z. \
             DEAD_CODE_STRIPPING=YES \
             STRIP_INSTALLED_PRODUCT=YES \
             DEPLOYMENT_POSTPROCESSING=YES \
@@ -140,9 +132,27 @@ jobs:
           test "$platform_name" = "iphoneos"
           file "$app/T3CodePreview" | grep -q "arm64"
           stage="$RUNNER_TEMP/ipa-stage"
-          rm -rf "$stage"
           mkdir -p "$stage/Payload" "$RUNNER_TEMP/packages"
           cp -a "$app" "$stage/Payload/T3CodePreview.app"
+          app="$stage/Payload/T3CodePreview.app"
+
+          # Sign inside out, without passing SDK-conditional settings to xcodebuild.
+          # Its CLI splits at the first '=' and can mistake 'iphoneos*]=-' for an identity.
+          while IFS= read -r -d '' binary; do
+            codesign --force --sign - --timestamp=none "$binary"
+          done < <(find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0)
+          sign_target() {
+            local bundle="$1" name="$2" entitlements="$RUNNER_TEMP/$2.entitlements"
+            sed 's/$(AppIdentifierPrefix)/ARK85ZXQ4Z./g' "$name/$name.entitlements" > "$entitlements"
+            plutil -lint "$entitlements"
+            codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$bundle"
+          }
+          for extension in "$app"/PlugIns/*.appex; do
+            [[ -d "$extension" ]] || continue
+            sign_target "$extension" "$(basename "$extension" .appex)"
+          done
+          sign_target "$app" T3CodePreview
+          codesign --verify --deep --strict "$app"
           ipa="$RUNNER_TEMP/packages/T3CodePreview-arm64.ipa"
           (cd "$stage" && zip -r -9 -y -q "$ipa" Payload)
           test -s "$ipa"

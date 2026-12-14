@@ -141,7 +141,6 @@ export interface IdeTabContext {
   readonly workspaceRevision: string | null;
   readonly dark: boolean;
   readonly onChatAction: (action: string | ((target: ComposerThreadTarget) => void)) => void;
-  readonly onAskInSideChat: ((draft: string) => void) | null;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
   readonly lsp: IdeWorkspaceLspState;
   readonly dismissedInstallServers: ReadonlySet<LspServerKey>;
@@ -1171,42 +1170,36 @@ function IdeFileTab(props: {
               </button>
             </>
           ) : null}
-          {[
-            { label: gt`Ask Agent`, ask: context.onChatAction },
-            { label: gt`Ask in side chat`, ask: context.onAskInSideChat },
-          ].map(({ label, ask }) =>
-            ask ? (
-              <button
-                key={label}
-                type="button"
-                role="menuitem"
-                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
-                onClick={() => {
-                  const { view, position } = lsp.editorContextMenu!;
-                  lsp.setEditorContextMenu(null);
-                  const sel = view.state.selection.main;
-                  const startLine = view.state.doc.lineAt(sel.from).number;
-                  const endLine = view.state.doc.lineAt(sel.to).number;
-                  const lineNum = sel.empty ? position.line + 1 : startLine;
-                  const text = sel.empty
-                    ? view.state.doc.line(Math.max(1, Math.min(lineNum, view.state.doc.lines))).text
-                    : view.state.sliceDoc(sel.from, sel.to);
-                  ask(
-                    ideSelectionDraft(
-                      { path: relativePath },
-                      {
-                        startLine: sel.empty ? lineNum : startLine,
-                        endLine: sel.empty ? lineNum : endLine,
-                        text,
-                      },
-                    ),
-                  );
-                }}
-              >
-                <span>{label}</span>
-              </button>
-            ) : null,
-          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+            onClick={() => {
+              const { view, position } = lsp.editorContextMenu!;
+              lsp.setEditorContextMenu(null);
+              const sel = view.state.selection.main;
+              const startLine = view.state.doc.lineAt(sel.from).number;
+              const endLine = view.state.doc.lineAt(sel.to).number;
+              const lineNum = sel.empty ? position.line + 1 : startLine;
+              const text = sel.empty
+                ? view.state.doc.line(Math.max(1, Math.min(lineNum, view.state.doc.lines))).text
+                : view.state.sliceDoc(sel.from, sel.to);
+              context.onChatAction(
+                ideSelectionDraft(
+                  { path: relativePath },
+                  {
+                    startLine: sel.empty ? lineNum : startLine,
+                    endLine: sel.empty ? lineNum : endLine,
+                    text,
+                  },
+                ),
+              );
+            }}
+          >
+            <span>
+              <T>Ask Agent</T>
+            </span>
+          </button>
         </div>
       ) : null}
       {lsp.renamePrompt ? (

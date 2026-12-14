@@ -3809,6 +3809,49 @@ describe("IDE conversation activity", () => {
     ] satisfies TimelineEntry[],
   };
 
+  it("keeps earlier activity in the current IDE turn when another tool group starts", () => {
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      timelineEntries: [
+        ...common.timelineEntries,
+        {
+          id: "update",
+          kind: "message",
+          createdAt,
+          message: {
+            id: MessageId.make("update"),
+            role: "assistant",
+            text: "Reading tests",
+            runId,
+            createdAt,
+            updatedAt: createdAt,
+            streaming: false,
+          },
+        },
+        {
+          id: "second",
+          kind: "work",
+          createdAt,
+          entry: {
+            id: "second",
+            runId,
+            createdAt,
+            label: "Running tests",
+            command: "vp test",
+            itemType: "command_execution",
+            tone: "tool",
+            toolLifecycleStatus: "inProgress",
+          },
+        },
+      ],
+    });
+    expect(
+      rows
+        .filter((row) => row.kind === "work")
+        .flatMap((row) => row.groupedEntries.map((entry) => entry.id)),
+    ).toEqual(["thought", "command", "second"]);
+  });
+
   it("reveals the latest reasoning summary and tool together and respects manual collapse", () => {
     const rows = deriveMessagesTimelineRows(common);
     const live = rows.find((row) => row.kind === "work-live");
@@ -3821,7 +3864,7 @@ describe("IDE conversation activity", () => {
     ).toEqual(["thought", "command"]);
     const dismissed = deriveMessagesTimelineRows({
       ...common,
-      dismissedWorkGroupId: "work-group:thought",
+      dismissedWorkGroupIds: new Set(["work-group:thought"]),
     });
     expect(dismissed.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(false);
   });

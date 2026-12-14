@@ -6062,6 +6062,7 @@
   "04c97ae61f290b83": "发送第一条消息后才能开始侧聊。",
   "48b6684ebd5e0190": "会话的工作树设置完成后可用。",
   "f8abce94738017ae": "无法压缩上下文。",
+  "88b9bf518cc62a42": "IDE 模式已关闭侧聊。",
   "b5c3bd0f05b3cde3": "对话当前无法接收输入。",
   "a4207f6bc2774754": [
     [
@@ -9418,6 +9419,7 @@
     },
     " token"
   ],
+  "5f93ca7acf4312fd": "思考与工具调用",
   "5e304d3afa0b58f1": "被引导打断",
   "a060187e70ab99ff": "新模型",
   "9c02cb24883723b8": "新",
@@ -9664,7 +9666,6 @@
   "62f78eb2a68beddf": "关闭侧聊",
   "8d085c9ed0273724": "停止整个工作流",
   "e7f34f4a3a1ad8ad": "停止子智能体",
-  "1e93b0b473cc6eca": "返回主对话",
   "a5e57fdfde50aade": "添加到对话",
   "70821a606b7a7b4f": "停止整个工作流",
   "3237699bd13dd4bb": "停止子智能体",
@@ -12041,9 +12042,10 @@
   "33ecda132a462cc6": ["还有 ", ["count"], " 个对话"],
   "18ea853796d6a3d7": "未找到匹配的对话",
   "42a77e85edca5622": "Split right",
-  "7102fb5cce984b7f": "新建侧聊",
   "48ad4aa674f6416a": "关闭分屏",
   "d51abfdfc9026b8f": "向右拆分",
+  "55e39e63d0132651": "使用普通对话的显示设置",
+  "b80b6a76919e7464": "在 IDE 中显示思考与工具调用",
   "84eb8d074fb33b26": "Filter rows…",
   "ee7a0bdb53a17f52": "Unable to load image preview.",
   "c463de37a5e25746": [
@@ -12346,7 +12348,6 @@
   "5b379b0655268dfa": "Symbol cannot be renamed here",
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
-  "6460dd4981560447": "询问智能体",
   "30d4d885023d339b": ["此文件在 ", ["ref"], " 时不存在。"],
   "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], "（只读）"],
@@ -12385,6 +12386,7 @@
   "e1f6d14e1e9ae60b": "Find references",
   "cacca4fed25e47fd": "Quick fix",
   "73bd38c1262ba59d": "Format document",
+  "c07aa6d3a5848f35": "询问智能体",
   "6fbdab314be30b31": "此文件不存在。",
   "916258dcd43bcb01": "这是一个二进制文件。",
   "f81370897dcc6703": "Keep",

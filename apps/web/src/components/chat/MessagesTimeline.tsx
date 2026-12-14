@@ -160,6 +160,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useIdeWorkspaceStore } from "../../ideWorkspaceStore";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -494,7 +495,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     findOpenAtOpening: findOpen,
   }));
   const [dismissedWorkRunId, dismissRun] = useState<RunId | null>(null);
-  const [dismissedWorkGroupId, dismissGroup] = useState<string | null>(null);
+  const [dismissedWorkGroupIds, setDismissedWorkGroupIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
   );
@@ -525,7 +528,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     : listState;
   if (identityChanged) {
     dismissRun(null);
-    dismissGroup(null);
+    setDismissedWorkGroupIds(new Set());
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -575,7 +578,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const onToggleWorkGroup = (groupId: string, anchorKey: string, open: boolean) => {
     preserveDisclosurePosition(anchorKey, true);
-    if (revealLatestWork && open && !expandedWorkGroupIds.has(groupId)) dismissGroup(groupId);
+    if (revealLatestWork) {
+      setDismissedWorkGroupIds((previous) => {
+        const next = new Set(previous);
+        if (open) next.add(groupId);
+        else next.delete(groupId);
+        return next;
+      });
+    }
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
       if (open) {
@@ -636,7 +646,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const savedVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const revealFilteredActivity = useIdeWorkspaceStore(
+    (state) => revealLatestWork && state.showHiddenActivity,
+  );
+  const preferredToolCallVisibility = revealFilteredActivity ? "showAll" : savedVisibility;
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
@@ -747,7 +761,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     revealLatestWork,
-    dismissedWorkGroupId,
+    dismissedWorkGroupIds,
     dismissedWorkRunId,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
@@ -1335,6 +1349,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    ideActivity: revealLatestWork && toolCallVisibility === "showAll",
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -2214,6 +2229,11 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span>
+            {ctx.ideActivity ? (
+              <>
+                <T>Thinking and tool calls</T> ·{" "}
+              </>
+            ) : null}
             {row.label}
             {error ? ` · ${error}` : ""}
           </span>

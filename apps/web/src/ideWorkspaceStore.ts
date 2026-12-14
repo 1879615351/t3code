@@ -52,6 +52,9 @@ interface IdeWorkspaceStore {
   readonly mode: IdeMode;
   /** Shared by conversation routes in the current window. */
   readonly compactChat: boolean;
+  /** A temporary override for this IDE session. Never changes normal chat settings. */
+  readonly showHiddenActivity: boolean;
+  readonly toggleHiddenActivity: () => void;
   readonly setCompactChat: (visible: boolean) => void;
   /** Null when the side panel is collapsed. */
   readonly problemsOpen: boolean;
@@ -193,6 +196,9 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
     (set) => ({
       mode: "chat",
       compactChat: false,
+      showHiddenActivity: false,
+      toggleHiddenActivity: () =>
+        set((state) => ({ showHiddenActivity: !state.showHiddenActivity })),
       setCompactChat: (compactChat) => set({ compactChat }),
       railView: "explorer",
       problemsOpen: false,
@@ -207,8 +213,12 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       byWorkspace: {},
       reveal: null,
       toggleMode: () =>
-        set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide", compactChat: false })),
-      setMode: (mode) => set({ mode, compactChat: false }),
+        set((state) => ({
+          mode: state.mode === "ide" ? "chat" : "ide",
+          compactChat: false,
+          showHiddenActivity: false,
+        })),
+      setMode: (mode) => set({ mode, compactChat: false, showHiddenActivity: false }),
       toggleRailView: (view) =>
         set((state) =>
           view === "problems"

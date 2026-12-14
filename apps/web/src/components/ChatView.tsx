@@ -351,6 +351,7 @@ import {
   useThreadHistory,
   useDescendantSubagentShells,
   useQuietThreadShell,
+  useThreadSideChats,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
@@ -683,7 +684,6 @@ export default function ChatView(props: ChatViewProps) {
         });
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
-  const sideChatComposer = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
@@ -1338,6 +1338,7 @@ export default function ChatView(props: ChatViewProps) {
   const ideCwd = workspacePath ?? null;
   const ideAvailable = !embedded && ideCwd !== null;
   const ideActive = ideAvailable && ideMode === "ide";
+  const inIde = ideActive || parentPanel?.ideActive === true;
   const ideLayout = useIdeLayout(ideActive ? workspaceLayoutElement : null);
   const compactIde = ideActive && ideLayout !== "wide";
   const toggleIdeModeStable = useStableCallback(() => {
@@ -1369,10 +1370,23 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const rightPanelOpen = rightPanelState.isOpen;
+  // Normal chat owns these tabs. Ignore them here, including a remembered
+  // selection, without closing a running side chat or discarding its draft.
+  const sideThreads = useThreadSideChats(
+    ideActive && rightPanelState.surfaces.some((surface) => surface.kind === "thread")
+      ? activeThreadRef
+      : null,
+  );
+  const ideSurfaces = rightPanelState.surfaces.filter(
+    (surface) =>
+      surface.kind !== "thread" || !sideThreads.some((side) => side.id === surface.threadId),
+  );
   const ide = useIdePanels(
     ideActive ? activeThreadKey : null,
-    rightPanelState.surfaces,
-    ideActive ? activeRightPanelSurface : null,
+    ideSurfaces,
+    ideActive
+      ? (ideSurfaces.find((surface) => surface.id === activeRightPanelSurface?.id) ?? null)
+      : null,
     compactIde,
   );
   const [toolHost, setToolHost] = useState<HTMLDivElement | null>(null);
@@ -1394,6 +1408,7 @@ export default function ChatView(props: ChatViewProps) {
     !splitPoppedOut &&
     activeProjectRef &&
     ((splitShell?.projectId === activeProjectRef.projectId &&
+      !splitShell.lineage.sideChat &&
       !splitShell.archivedAt &&
       !splitShell.deletedAt) ||
       (splitSession?.projectId === activeProjectRef.projectId && !splitSession.promotedTo))
@@ -2539,7 +2554,6 @@ export default function ChatView(props: ChatViewProps) {
   }, [canMaximizeRightPanel, routeThreadRef]);
   const {
     closeSurface: closeRightPanelSurface,
-    closeBackgroundChat,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
     closeOtherSurfaces: closeOtherRightPanelSurfacesStable,
     closeSurfacesToRight: closeRightPanelSurfacesToRightStable,
@@ -3441,6 +3455,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
+    !inIde &&
     !embedded &&
     canOperateThread &&
     activeThread?.lineage.sideChat !== true &&
@@ -3488,19 +3503,12 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
-  const ideAskInSideChatStable = useStableCallback((draft: string) => sideChat.openDraft(draft));
   const ideChatActionStable = useStableCallback(
     (action: string | ((target: ComposerThreadTarget) => void)) => {
       const secondary = ide.secondary && !!splitTarget;
-      const handle = secondary ? splitComposer : ide.chat ? sideChatComposer : composerRef;
+      const handle = secondary ? splitComposer : composerRef;
       const composer = handle.current;
-      const target = secondary
-        ? splitTarget
-        : ide.chat?.kind === "thread"
-          ? scopeThreadRef(environmentId, ide.chat.threadId)
-          : ide.chat
-            ? null
-            : baseComposerDraftTarget;
+      const target = secondary ? splitTarget : ide.chat ? null : baseComposerDraftTarget;
       ide.reveal();
       // Never fall back to a different draft when a pane is loading or answering a question.
       if (
@@ -3686,7 +3694,9 @@ export default function ChatView(props: ChatViewProps) {
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
-    sideChatDisabledReason,
+    sideChatDisabledReason: inIde
+      ? gt`Side chats are disabled in IDE mode.`
+      : sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -3998,7 +4008,7 @@ export default function ChatView(props: ChatViewProps) {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
-    ...(ideActive ? { sideChatComposer, focusConversation: focusIdeConversationStable } : {}),
+    ideActive,
   };
 
   if (!activeThread) {
@@ -4175,16 +4185,11 @@ export default function ChatView(props: ChatViewProps) {
                   threadId={activeThread.id}
                   title={activeThread.title}
                   active={ide.chat}
-                  surfaces={rightPanelState.surfaces.filter(isChatSurface)}
+                  surfaces={ideSurfaces.filter(isChatSurface)}
                   onActivate={focusIdeConversationStable}
                   onSelect={activateRightPanelSurfaceStable}
-                  onCloseBackgroundChat={closeBackgroundChat}
                   onClose={closeRightPanelSurfaceStable}
                   onNew={canOperateThread ? newIdeConversationStable : undefined}
-                  onSideChat={
-                    sideChat.available && !sideChatDisabledReason ? openSideChatStable : undefined
-                  }
-                  sideChatDisabledReason={sideChatDisabledReason}
                   split={splitTarget ? ide.split : null}
                   secondary={ide.secondary}
                   onSplit={ide.splitRight}
@@ -4413,7 +4418,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  revealLatestWork={ideConversation || parentPanel?.focusConversation !== undefined}
+                  revealLatestWork={ideConversation || parentPanel?.ideActive === true}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4692,7 +4697,7 @@ export default function ChatView(props: ChatViewProps) {
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                 sideChatAvailable={sideChat.available}
-                                sideChatDisabledReason={sideChatDisabledReason}
+                                sideChatDisabledReason={inIde ? null : sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
@@ -4907,6 +4912,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  hideSideChats={inIde}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}
@@ -5131,14 +5137,6 @@ export default function ChatView(props: ChatViewProps) {
                 </>
               }
               onChatAction={ideChatActionStable}
-              onAskInSideChat={
-                !ide.chat &&
-                !(ide.secondary && splitTarget) &&
-                sideChat.available &&
-                !sideChatDisabledReason
-                  ? ideAskInSideChatStable
-                  : null
-              }
               onOpenAgentChanges={diffAvailable ? openChangesFromThreadPanelStable : null}
               onForkConversation={latestForkableRun ? onForkLatestRunStable : null}
               shortcuts={{

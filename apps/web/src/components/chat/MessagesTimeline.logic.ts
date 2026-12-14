@@ -1786,9 +1786,9 @@ export function deriveMessagesTimelineRows(
     expandedRunIds?: ReadonlySet<RunId>;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
-    /** Keep only the newest IDE activity open. Never fetch every historical turn. */
+    /** Show all groups in the current IDE turn. Earlier turns still load on demand. */
     revealLatestWork?: boolean;
-    dismissedWorkGroupId?: string | null;
+    dismissedWorkGroupIds?: ReadonlySet<string>;
     dismissedWorkRunId?: RunId | null;
     isWorking: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
@@ -1882,25 +1882,17 @@ export function deriveMessagesTimelineRows(
   const revealLatest =
     input.revealLatestWork === true && (input.toolCallVisibility ?? "showAll") === "showAll";
   const latestWorkRunId = input.runningRunId ?? input.latestRun?.runId;
-  const latestActivity =
-    revealLatest && (latestWorkRunId !== undefined || runlessWorkActive)
-      ? timelineEntries.findLast(
-          (entry) =>
-            entry.kind === "work" &&
-            (latestWorkRunId
-              ? entry.entry.runId === latestWorkRunId
-              : runlessWorkActive && entry.entry.runId == null) &&
-            (entry.entry.itemType === "reasoning" || workLogEntryIsToolLike(entry.entry)) &&
-            workEntryIsVisibleInGroup(entry.entry, true),
-        )
-      : undefined;
-  const latestWork = latestActivity?.kind === "work" ? latestActivity.entry : undefined;
   const runExpanded = (id: RunId) =>
     input.expandedRunIds?.has(id) === true ||
     (revealLatest && id === latestWorkRunId && input.dismissedWorkRunId !== id);
-  const groupExpanded = (id: string, entries: readonly WorkLogEntry[]) =>
-    input.expandedWorkGroupIds?.has(id) === true ||
-    (latestWork !== undefined && id !== input.dismissedWorkGroupId && entries.includes(latestWork));
+  // A single turn may contain many groups separated by progress messages.
+  // A new group must not hide earlier reasoning or tools from that same turn.
+  const groupExpanded = (id: string, entries: readonly WorkLogEntry[]) => {
+    if (input.expandedWorkGroupIds?.has(id)) return true;
+    if (!revealLatest || input.dismissedWorkGroupIds?.has(id)) return false;
+    const runId = entries[0]?.runId;
+    return runId == null ? runlessWorkActive : runExpanded(runId);
+  };
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {

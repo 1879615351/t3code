@@ -187,27 +187,10 @@ export function useRightPanelSurfaceClose(input: {
     if (surfaceIndex < 0) return;
     closeSurfaces(surfaces.slice(surfaceIndex + 1));
   });
-  // An IDE project can show a side chat belonging to an inactive parent.
-  // Release that tab through its actual owner without changing focus or the current route.
-  const closeBackgroundChat = useStableCallback(
-    (owner: ScopedThreadRef, surface: Extract<RightPanelSurface, { kind: "thread" }>) => {
-      if (!threadRef || owner.environmentId !== threadRef.environmentId) return;
-      const store = useRightPanelStore.getState();
-      if (
-        !selectThreadRightPanelState(store.byThreadKey, owner).surfaces.some(
-          (t) => t.id === surface.id,
-        )
-      )
-        return;
-      store.closeSurface(owner, surface.id);
-      releaseSurfaceResources(owner, surface);
-    },
-  );
   const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces));
   const closeSelectedSurfaces = useStableCallback(closeSurfaces);
 
   return {
-    closeBackgroundChat,
     closeSurface,
     closeSelectedSurfaces,
     closeOtherSurfaces,

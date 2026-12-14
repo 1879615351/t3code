@@ -456,7 +456,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, previewText]);
-  const wrapLabel = expanded && labelOnly;
+  const previewThought = ctx.ideActivity && isReasoning && !expanded;
+  const wrapLabel = previewThought || (expanded && labelOnly);
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -740,7 +741,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               }
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
+                previewThought
+                  ? "line-clamp-3 whitespace-normal wrap-anywhere"
+                  : wrapLabel
+                    ? "whitespace-pre-wrap select-text! wrap-anywhere"
+                    : "truncate",
                 headingClass,
               )}
             >

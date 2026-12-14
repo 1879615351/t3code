@@ -132,7 +132,6 @@ export interface IdeWorkspaceProps {
   readonly setToolHost: (host: HTMLDivElement | null) => void;
   readonly onShowEditor: () => void;
   readonly terminal: ReactNode;
-  readonly onAskInSideChat: ((draft: string) => void) | null;
   readonly onOpenAgentChanges: (() => void) | null;
   readonly onForkConversation?: (() => Promise<void>) | null;
   readonly shortcuts: {
@@ -1029,7 +1028,6 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     workspaceRevision: props.workspaceRevision,
     dark: resolvedTheme === "dark",
     onChatAction: props.onChatAction,
-    onAskInSideChat: props.onAskInSideChat,
     onPendingChange: handlePendingChange,
     lsp,
     dismissedInstallServers,

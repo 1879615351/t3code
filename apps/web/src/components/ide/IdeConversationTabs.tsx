@@ -1,11 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { type ScopedProjectRef, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { type ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { MessageSquareText, MessagesSquare, Pin, Plus, SquarePen } from "lucide-react";
+import { Eye, EyeOff, MessageSquareText, MessagesSquare, Pin, Plus, SquarePen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { observeResize } from "~/lib/observeResize";
@@ -14,16 +13,13 @@ import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { useClientSettings } from "~/hooks/useSettings";
+import { useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
-import {
-  type RightPanelSurface,
-  useRightPanelStore,
-  selectThreadRightPanelState,
-} from "~/rightPanelStore";
+import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShells } from "~/state/entities";
-import { environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import {
@@ -61,14 +57,8 @@ type Props = {
   readonly surfaces: readonly ChatSurface[];
   readonly onActivate: () => void;
   readonly onSelect: (surface: RightPanelSurface) => void;
-  readonly onCloseBackgroundChat: (
-    owner: ScopedThreadRef,
-    surface: Extract<ChatSurface, { kind: "thread" }>,
-  ) => void;
   readonly onClose: (surface: RightPanelSurface) => void;
   readonly onNew: (() => void) | undefined;
-  readonly onSideChat: (() => void) | undefined;
-  readonly sideChatDisabledReason: string | null;
   readonly split: ThreadId | null;
   readonly secondary: boolean;
   readonly onSplit: (id: ThreadId | null) => void;
@@ -92,7 +82,6 @@ function ConversationTab(props: {
   const label = conversationTitle(props.tab, preview);
   const Icon = pinned ? Pin : surface ? MessagesSquare : draftId ? SquarePen : MessageSquareText;
   const dragType = "application/x-t3-chat-tab";
-  const tooltip = props.tab.parentTitle ? `${props.tab.parentTitle} › ${label}` : label;
   return (
     <div
       className={cn(
@@ -169,7 +158,7 @@ function ConversationTab(props: {
               className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1"
             />
           }
-          label={tooltip}
+          label={label}
           side="bottom"
         >
           <span className="truncate" dir="auto">
@@ -185,6 +174,13 @@ function ConversationTab(props: {
 export function IdeConversationTabs(props: Props) {
   const gt = useGT();
   const { project, threadId } = props;
+  const activityFiltered = useClientSettings(
+    (settings) => settings.toolCallVisibility !== "showAll",
+  );
+  const showActivity = useIdeWorkspaceStore((state) => state.showHiddenActivity);
+  const activityLabel = showActivity
+    ? gt`Use chat visibility settings`
+    : gt`Show thinking and tool calls in IDE`;
   const key = `t3code:ide-conversations:${scopedProjectKey(project)}`;
   const [saved, setSaved] = useLocalStorage(key, NO_TABS, TabIds);
   const [settings, setSettings] = useLocalStorage(key + ":settings", EMPTY_SETTINGS, TabSettings);
@@ -198,8 +194,6 @@ export function IdeConversationTabs(props: Props) {
     return observeResize([node, dock], measure);
   };
   const shells = useQuietThreadShells();
-  const host = scopeThreadRef(project.environmentId, threadId);
-  const sides = useAtomValue(environmentThreadShells.sideChatsAtom(host));
   const drafts = useComposerDraftStore((state) => state.draftThreadsByThreadKey);
   // App startup may briefly visit a blank project draft before the saved route.
   // Explicit IDE tabs are retained even while empty, including across a restart.
@@ -251,7 +245,6 @@ export function IdeConversationTabs(props: Props) {
     });
   }
   const byId = new Map<ThreadId, (typeof shells)[number]>();
-  const owners = new Set<ThreadId>();
   const status = (shell: (typeof shells)[number] | undefined) =>
     shell?.hasPendingApprovals || shell?.hasPendingUserInput || shell?.pendingSubagentRequest
       ? "pending"
@@ -269,12 +262,6 @@ export function IdeConversationTabs(props: Props) {
     )
       continue;
     byId.set(shell.id, shell);
-    if (
-      shell.lineage.sideChat &&
-      shell.lineage.parentThreadId &&
-      shell.lineage.parentThreadId !== threadId
-    )
-      owners.add(shell.lineage.parentThreadId);
     if (!shell.lineage.sideChat && shell.lineage.relationshipToParent !== "subagent")
       available.set(shell.id, {
         id: shell.id,
@@ -297,53 +284,23 @@ export function IdeConversationTabs(props: Props) {
   };
   const mainTabs = main.map((tab, index) => describe({ ...tab, position: index + 1 }));
   const tabs = [...mainTabs];
-  const addChat = (surface: ChatSurface, parent: Conversation) => {
-    const shell =
-      surface.kind === "thread"
-        ? (byId.get(surface.threadId) ?? sides.find((s) => s.id === surface.threadId))
-        : undefined;
+  for (const surface of props.surfaces) {
+    const shell = surface.kind === "thread" ? byId.get(surface.threadId) : undefined;
     tabs.push(
       describe({
         key: surface.id,
         id: surface.threadId,
         draftId: null,
         surface,
-        parentId: parent.id,
-        parentTitle: parent.alias || parent.title,
         title:
           surface.kind === "linked-thread"
             ? surface.title || surface.label
-            : shell?.title || gt`Side chat`,
+            : shell?.title || gt`Subagent`,
         status: status(shell),
       }),
     );
-  };
-  const current = mainTabs.find((t) => t.id === threadId)!;
-  for (const surface of props.surfaces) addChat(surface, current);
-  const open = new Set(tabs.map((tab) => tab.key));
-  // Closing a parent's IDE tab doesn't close the side conversations it owns.
-  const parentIds = [...owners];
-  const parents = useRightPanelStore(
-    useShallow((state) =>
-      parentIds.map(
-        (id) =>
-          selectThreadRightPanelState(state.byThreadKey, scopeThreadRef(project.environmentId, id))
-            .surfaces,
-      ),
-    ),
-  );
-  for (const [i, surfaces] of parents.entries()) {
-    const parent = available.get(parentIds[i]!);
-    if (!parent) continue;
-    const owner = describe(parent);
-    for (const surface of surfaces) {
-      if (surface.kind !== "thread" || open.has(surface.id)) continue;
-      const child = byId.get(surface.threadId);
-      if (!child?.lineage.sideChat || child.lineage.parentThreadId !== owner.id) continue;
-      open.add(surface.id);
-      addChat(surface, owner);
-    }
   }
+  const open = new Set(tabs.map((tab) => tab.key));
   tabs.sort(
     (a, b) =>
       Number(b.pinned) - Number(a.pinned) ||
@@ -376,10 +333,7 @@ export function IdeConversationTabs(props: Props) {
   );
   const selectedSide =
     props.active?.kind === "thread" ? tabs.find((t) => t.key === primary) : undefined;
-  const canSplit = (t: Conversation) =>
-    t.id !== threadId &&
-    t.surface?.kind !== "linked-thread" &&
-    (!t.parentId || t.parentId === threadId);
+  const canSplit = (t: Conversation) => t.id !== threadId && t.surface?.kind !== "linked-thread";
   const splitCandidate = selectedSide ?? tabs.find((t) => t.key !== primary && canSplit(t));
   const split = (tab: Conversation) => {
     if (tab === selectedSide) props.onActivate();
@@ -390,34 +344,23 @@ export function IdeConversationTabs(props: Props) {
       props.onFocus(true);
       return;
     }
-    if (tab.surface && tab.parentId === threadId) {
+    if (tab.surface) {
       props.onFocus(false);
       props.onSelect(tab.surface);
       return;
     }
-    const ref = scopeThreadRef(project.environmentId, tab.parentId ?? tab.id);
-    const panel = useRightPanelStore.getState();
-    if (tab.surface) {
-      panel.activateSurface(ref, tab.surface.id);
-    } else if (tab.parentId) {
-      panel.openThread(ref, tab.id);
-      return;
-    } else if (tab.id === threadId) {
+    const ref = scopeThreadRef(project.environmentId, tab.id);
+    if (tab.id === threadId) {
       props.onActivate();
       return;
-    } else panel.selectIdeParent(ref);
+    } else useRightPanelStore.getState().selectIdeParent(ref);
     if (tab.draftId) await navigate({ to: "/draft/$draftId", params: { draftId: tab.draftId } });
     else await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
   const close = async (tab: Conversation) => {
     if (tab.key === secondary) props.onSplit(null);
     if (tab.surface) {
-      if (tab.surface.kind === "thread" && tab.parentId && tab.parentId !== threadId) {
-        props.onCloseBackgroundChat(
-          scopeThreadRef(project.environmentId, tab.parentId),
-          tab.surface,
-        );
-      } else props.onClose(tab.surface);
+      props.onClose(tab.surface);
       return;
     }
     if (tab.id === threadId) {
@@ -455,22 +398,7 @@ export function IdeConversationTabs(props: Props) {
       ...Object.fromEntries(moved.map((t, order) => [t.key, { ...prev[t.key], order }])),
     }));
   };
-  const history = () => [
-    ...[...available.values()].filter((tab) => !open.has(tab.key)).map(describe),
-    ...sides
-      .filter((side) => !open.has(`thread:${side.id}`))
-      .map((side) =>
-        describe({
-          key: `thread:${side.id}`,
-          id: side.id,
-          draftId: null,
-          parentId: threadId,
-          parentTitle: current.alias || current.title,
-          title: side.title || gt`Side chat`,
-          status: status(side),
-        }),
-      ),
-  ];
+  const history = () => [...available.values()].filter((tab) => !open.has(tab.key)).map(describe);
   return (
     <>
       <div
@@ -490,6 +418,23 @@ export function IdeConversationTabs(props: Props) {
         ))}
       </div>
       <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+        {activityFiltered ? (
+          <SharedTooltipTrigger
+            label={activityLabel}
+            side="bottom"
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={activityLabel}
+                aria-pressed={showActivity}
+                onClick={() => useIdeWorkspaceStore.getState().toggleHiddenActivity()}
+              />
+            }
+          >
+            {showActivity ? <Eye /> : <EyeOff />}
+          </SharedTooltipTrigger>
+        ) : null}
         <IdeConversationPicker
           tabs={tabs}
           history={history}
@@ -498,9 +443,6 @@ export function IdeConversationTabs(props: Props) {
           recent={recent}
           hiddenCount={tabs.length - visible.length}
           attention={hiddenConversationStatus(tabs, visible)}
-          showSideChatAction={!props.active && !props.secondary}
-          onSideChat={props.onSideChat}
-          disabledReason={props.sideChatDisabledReason}
           onCloseSplit={props.split ? () => props.onSplit(null) : undefined}
         />
         {props.onNew ? (

@@ -6230,6 +6230,7 @@
   "04c97ae61f290b83": "사이드 채팅은 첫 메시지 후에 시작됩니다.",
   "48b6684ebd5e0190": "스레드의 워크트리가 설정되면 사용할 수 있습니다.",
   "f8abce94738017ae": "컨텍스트를 압축하지 못했습니다.",
+  "88b9bf518cc62a42": "IDE 모드에서는 사이드 채팅을 사용할 수 없습니다.",
   "b5c3bd0f05b3cde3": "지금은 채팅에서 입력을 받을 수 없습니다.",
   "a4207f6bc2774754": [
     [
@@ -9633,6 +9634,7 @@
       "v": "v"
     }
   ],
+  "5f93ca7acf4312fd": "사고 과정 및 도구 호출",
   "5e304d3afa0b58f1": "방향 조정으로 중단됨",
   "a060187e70ab99ff": "새 모델",
   "9c02cb24883723b8": "신규",
@@ -9879,7 +9881,6 @@
   "62f78eb2a68beddf": "사이드 채팅 닫기",
   "8d085c9ed0273724": "전체 워크플로 중지",
   "e7f34f4a3a1ad8ad": "서브에이전트 중지",
-  "1e93b0b473cc6eca": "기본 대화로 돌아가기",
   "a5e57fdfde50aade": "채팅에 추가",
   "70821a606b7a7b4f": "전체 워크플로 중지",
   "3237699bd13dd4bb": "서브에이전트 중지",
@@ -12305,9 +12306,10 @@
   "33ecda132a462cc6": ["대화 ", ["count"], "개 더 보기"],
   "18ea853796d6a3d7": "대화를 찾을 수 없습니다",
   "42a77e85edca5622": "Split right",
-  "7102fb5cce984b7f": "새 사이드 채팅",
   "48ad4aa674f6416a": "분할 닫기",
   "d51abfdfc9026b8f": "Split right",
+  "55e39e63d0132651": "채팅 표시 설정 사용",
+  "b80b6a76919e7464": "IDE에서 사고 과정과 도구 호출 표시",
   "84eb8d074fb33b26": "Filter rows…",
   "ee7a0bdb53a17f52": "Unable to load image preview.",
   "c463de37a5e25746": [
@@ -12614,7 +12616,6 @@
   "5b379b0655268dfa": "Symbol cannot be renamed here",
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
-  "6460dd4981560447": "Ask Agent",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
   "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
@@ -12653,6 +12654,7 @@
   "e1f6d14e1e9ae60b": "Find references",
   "cacca4fed25e47fd": "Quick fix",
   "73bd38c1262ba59d": "Format document",
+  "c07aa6d3a5848f35": "Ask Agent",
   "6fbdab314be30b31": "This file does not exist.",
   "916258dcd43bcb01": "This is a binary file.",
   "f81370897dcc6703": "Keep",

@@ -6560,6 +6560,7 @@
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "f8abce94738017ae": "Failed to compact context.",
+  "88b9bf518cc62a42": "Side chats are disabled in IDE mode.",
   "b5c3bd0f05b3cde3": "The chat isn't ready to accept input right now.",
   "a4207f6bc2774754": [
     [
@@ -10089,6 +10090,7 @@
     },
     " tokens"
   ],
+  "5f93ca7acf4312fd": "Thinking and tool calls",
   "5e304d3afa0b58f1": "Cut off by a steer",
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
@@ -10341,7 +10343,6 @@
   "62f78eb2a68beddf": "Close side chat",
   "8d085c9ed0273724": "Stop entire workflow",
   "e7f34f4a3a1ad8ad": "Stop subagent",
-  "1e93b0b473cc6eca": "Back to main chat",
   "a5e57fdfde50aade": "Add to chat",
   "70821a606b7a7b4f": "Stop entire workflow",
   "3237699bd13dd4bb": "Stop subagent",
@@ -12811,9 +12812,10 @@
   "33ecda132a462cc6": [["count"], " more conversations"],
   "18ea853796d6a3d7": "No conversations found",
   "42a77e85edca5622": "Split right",
-  "7102fb5cce984b7f": "New side chat",
   "48ad4aa674f6416a": "Close split",
   "d51abfdfc9026b8f": "Split right",
+  "55e39e63d0132651": "Use chat visibility settings",
+  "b80b6a76919e7464": "Show thinking and tool calls in IDE",
   "84eb8d074fb33b26": "Filter rows…",
   "ee7a0bdb53a17f52": "Unable to load image preview.",
   "c463de37a5e25746": [
@@ -13155,7 +13157,6 @@
   "5b379b0655268dfa": "Symbol cannot be renamed here",
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
-  "6460dd4981560447": "Ask Agent",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
   "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
@@ -13194,6 +13195,7 @@
   "e1f6d14e1e9ae60b": "Find references",
   "cacca4fed25e47fd": "Quick fix",
   "73bd38c1262ba59d": "Format document",
+  "c07aa6d3a5848f35": "Ask Agent",
   "6fbdab314be30b31": "This file does not exist.",
   "916258dcd43bcb01": "This is a binary file.",
   "f81370897dcc6703": "Keep",

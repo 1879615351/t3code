@@ -33,8 +33,6 @@ export interface Conversation {
   readonly title: string;
   readonly draftId: DraftId | null;
   readonly surface?: ChatSurface;
-  readonly parentId?: ThreadId;
-  readonly parentTitle?: string;
   readonly status?: ConversationStatus | undefined;
   readonly position?: number;
   readonly pinned?: boolean;
@@ -115,9 +113,6 @@ interface PickerProps {
   readonly activeKey: string;
   readonly recent: readonly string[];
   readonly actions: (tab: Conversation) => TabActions;
-  readonly showSideChatAction: boolean;
-  readonly onSideChat: (() => void) | undefined;
-  readonly disabledReason: string | null;
   readonly onCloseSplit: (() => void) | undefined;
 }
 
@@ -143,8 +138,7 @@ function ConversationList({
     .map((tab, index) => ({ tab, label: conversationTitle(tab, previews[index]) }))
     .filter(
       ({ tab, label }) =>
-        !query ||
-        [label, tab.title, tab.parentTitle].some((s) => s?.toLocaleLowerCase().includes(query)),
+        !query || [label, tab.title].some((s) => s?.toLocaleLowerCase().includes(query)),
     );
   if (!history)
     matches.sort(
@@ -264,11 +258,6 @@ function ConversationList({
                     <span className={cn("block", active && "font-medium")} dir="auto">
                       {label}
                     </span>
-                    {tab.parentTitle ? (
-                      <span className="mt-0.5 block text-3xs text-muted-foreground">
-                        {gt`Side chat`} · {tab.parentTitle}
-                      </span>
-                    ) : null}
                     {tab.status ? (
                       <span className="mt-0.5 flex items-center gap-1 text-3xs text-muted-foreground">
                         <ConversationDot status={tab.status} />
@@ -331,42 +320,19 @@ function ConversationList({
           );
         })}
       </div>
-      {props.showSideChatAction || props.onCloseSplit ? (
+      {props.onCloseSplit ? (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2">
-          {props.showSideChatAction ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={!props.onSideChat}
-              aria-description={props.disabledReason ?? undefined}
-              onClick={() => {
-                props.dismiss();
-                props.onSideChat?.();
-              }}
-            >
-              <MessagesSquare />
-              <T>New side chat</T>
-            </Button>
-          ) : null}
-          {props.onCloseSplit ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                props.dismiss();
-                props.onCloseSplit?.();
-              }}
-            >
-              <Columns2 />
-              <T>Close split</T>
-            </Button>
-          ) : null}
-          {props.showSideChatAction && !props.onSideChat && props.disabledReason ? (
-            <span className="w-full px-1 text-3xs text-muted-foreground">
-              {props.disabledReason}
-            </span>
-          ) : null}
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              props.dismiss();
+              props.onCloseSplit?.();
+            }}
+          >
+            <Columns2 />
+            <T>Close split</T>
+          </Button>
         </div>
       ) : null}
     </div>

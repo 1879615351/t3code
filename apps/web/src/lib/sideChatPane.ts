@@ -10,7 +10,6 @@ import type {
 } from "@t3tools/contracts";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
-import type { ComposerHandleRef } from "../composerHandleContext";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
@@ -34,9 +33,8 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
-  /** In IDE mode only one conversation is visible at a time. */
-  readonly sideChatComposer?: ComposerHandleRef;
-  readonly focusConversation?: () => void;
+  /** Independent IDE splits use the host's tools and activity display. */
+  readonly ideActive?: boolean;
 }
 
 /**

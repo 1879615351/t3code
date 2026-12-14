@@ -6340,6 +6340,7 @@
   "04c97ae61f290b83": "サイドチャットは最初のメッセージの後に開始できます。",
   "48b6684ebd5e0190": "スレッドのワークツリーの準備ができると利用できます。",
   "f8abce94738017ae": "コンテキストを圧縮できませんでした。",
+  "88b9bf518cc62a42": "IDE モードではサイドチャットは無効です。",
   "b5c3bd0f05b3cde3": "チャットは現在入力を受け付けられません。",
   "a4207f6bc2774754": [
     [
@@ -9745,6 +9746,7 @@
     },
     " トークン"
   ],
+  "5f93ca7acf4312fd": "思考とツール呼び出し",
   "5e304d3afa0b58f1": "軌道修正で中断",
   "a060187e70ab99ff": "新しいモデル",
   "9c02cb24883723b8": "新規",
@@ -9995,7 +9997,6 @@
   "62f78eb2a68beddf": "サイドチャットを閉じる",
   "8d085c9ed0273724": "ワークフロー全体を停止",
   "e7f34f4a3a1ad8ad": "サブエージェントを停止",
-  "1e93b0b473cc6eca": "メインの会話に戻る",
   "a5e57fdfde50aade": "チャットに追加",
   "70821a606b7a7b4f": "ワークフロー全体を停止",
   "3237699bd13dd4bb": "サブエージェントを停止",
@@ -12457,9 +12458,10 @@
   "33ecda132a462cc6": ["ほか ", ["count"], " 件の会話"],
   "18ea853796d6a3d7": "会話が見つかりません",
   "42a77e85edca5622": "Split right",
-  "7102fb5cce984b7f": "新しいサイドチャット",
   "48ad4aa674f6416a": "分割を閉じる",
   "d51abfdfc9026b8f": "Split right",
+  "55e39e63d0132651": "チャットの表示設定を使用",
+  "b80b6a76919e7464": "IDE で思考とツール呼び出しを表示",
   "84eb8d074fb33b26": "Filter rows…",
   "ee7a0bdb53a17f52": "Unable to load image preview.",
   "c463de37a5e25746": [
@@ -12766,7 +12768,6 @@
   "5b379b0655268dfa": "Symbol cannot be renamed here",
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
-  "6460dd4981560447": "Ask Agent",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
   "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
@@ -12805,6 +12806,7 @@
   "e1f6d14e1e9ae60b": "Find references",
   "cacca4fed25e47fd": "Quick fix",
   "73bd38c1262ba59d": "Format document",
+  "c07aa6d3a5848f35": "Ask Agent",
   "6fbdab314be30b31": "This file does not exist.",
   "916258dcd43bcb01": "This is a binary file.",
   "f81370897dcc6703": "Keep",

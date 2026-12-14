@@ -1020,8 +1020,6 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/hyprland-capture/**/*",
   "!apps/desktop/prod-resources/dmg",
   "!apps/desktop/prod-resources/dmg/**/*",
-  "!apps/desktop/prod-resources/icons",
-  "!apps/desktop/prod-resources/icons/**/*",
   "!apps/desktop/resources/browser-secret",
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
@@ -1043,13 +1041,17 @@ export const MAC_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/third_party/conpty/**/*",
   "!apps/desktop/prod-resources/icon.ico",
 ] as const;
-// Linux builds node-pty from source and runs glibc Electron; its other prebuilds and musl addons are unused.
+// Linux builds node-pty from source and runs glibc Electron; its other prebuilds, musl addons,
+// and non-256px desktop theme icons (DesktopLinuxUrlHandler reads icons/256x256.png) are unused at runtime.
 export const LINUX_FILE_EXCLUSIONS = [
   ...MAC_FILE_EXCLUSIONS,
   "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
   "!**/node_modules/@koromix/koffi-linux-*/musl_*/**/*",
   "!**/node_modules/@yuuang/ffi-rs-linux-*-musl/**/*",
   "!apps/desktop/prod-resources/icon.icns",
+  ...LINUX_ICON_SIZES.filter((size) => size !== 256).map(
+    (size) => `!apps/desktop/prod-resources/icons/${size}x${size}.png` as const,
+  ),
 ] as const;
 
 // Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal

@@ -3,6 +3,13 @@ name: Build IDE Mobile (Android APK / iOS Simulator)
 on:
   push:
     branches: [ide-dev]
+    paths:
+      - "apps/mobile/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/actions/setup-ci-deps/**"
   workflow_dispatch:
 
 permissions:
@@ -10,7 +17,7 @@ permissions:
 
 concurrency:
   group: build-ide-mobile-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

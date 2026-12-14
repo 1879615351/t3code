@@ -22,6 +22,7 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  LINUX_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
@@ -573,9 +574,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             `expected DESKTOP_FILE_EXCLUSIONS to drop ${file}`,
           );
         }
-        // Keep runtime icon assets and CommonJS @cursor/sdk entry points.
+        // Keep runtime icon assets (including Linux 256x256 theme icon) and CommonJS @cursor/sdk entry points.
         for (const kept of [
           "apps/desktop/prod-resources/icon.png",
+          "apps/desktop/prod-resources/icons/256x256.png",
           "node_modules/@cursor/sdk/dist/cjs/index.js",
           "node_modules/@napi-rs/keyring/keyring.linux-x64-gnu.node",
         ]) {
@@ -583,7 +585,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             DESKTOP_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(kept, glob.slice(1))),
             `expected DESKTOP_FILE_EXCLUSIONS to keep ${kept}`,
           );
+          assert.isFalse(
+            LINUX_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(kept, glob.slice(1))),
+            `expected LINUX_FILE_EXCLUSIONS to keep ${kept}`,
+          );
         }
+        assert.isTrue(
+          LINUX_FILE_EXCLUSIONS.some((glob) =>
+            NodePath.matchesGlob("apps/desktop/prod-resources/icons/512x512.png", glob.slice(1)),
+          ),
+        );
         const macConfig = yield* createBuildConfig(
           "mac",
           "dmg",

@@ -227,7 +227,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { useThreadPopout } from "../threadPopoutStore";
-import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
+import { ideWorkspaceKey, useIdeWorkspaceStore } from "../ideWorkspaceStore";
 import { isChatSurface, useIdeLayout, useIdePanels } from "./ide/useIdePanels";
 import { IdeConversationTabs } from "./ide/IdeConversationTabs";
 import { useSshLocalAgentProxySync } from "./ide/useSshLocalAgentProxySync";
@@ -5074,6 +5074,7 @@ export default function ChatView(props: ChatViewProps) {
             }
           >
             <LazyIdeWorkspace
+              key={ideWorkspaceKey(environmentId, ideCwd)}
               layout={ideLayout}
               toolId={ide.tool?.id ?? null}
               terminalOpen={terminalUiState.terminalOpen}

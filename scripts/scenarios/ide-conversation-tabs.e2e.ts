@@ -35,9 +35,21 @@ test(
           }),
         );
       }, index);
+    // A remounted CodeMirror can restore the same text from cache after a
+    // visible flash. Track the original live editor through draft navigation.
+    const file = browser.locator("[data-ide-workspace] .cm-content");
+    await expect(file).toContainText("source file");
+    await browser.evaluate(() => {
+      document
+        .querySelector("[data-ide-workspace] .cm-content")!
+        .setAttribute("data-original-editor", "");
+      return null;
+    });
+    const originalEditor = browser.locator("[data-ide-workspace] [data-original-editor]");
     await editor.fill("pending on first");
     await add.tap();
     await expect(tabs).toHaveCount(2);
+    await expect(originalEditor).toBeVisible();
     await add.tap();
     await expect(tabs).toHaveCount(2);
     await expect(picker).toContainText("+1");
@@ -46,7 +58,7 @@ test(
     await tabs.first().tap();
     await editor.fill("second question");
     await expect(active).toContainText("second question");
-    await expect(browser.locator("[data-ide-workspace] .cm-content")).toContainText("source file");
+    await expect(originalEditor).toContainText("source file");
     await app.screenshot("three-ide-tabs");
 
     const split = browser.locator("[data-ide-split]");
@@ -58,7 +70,7 @@ test(
     const secondary = browser.locator('[data-ide-split] [data-testid="composer-editor"]');
     await expect(secondary).toContainText("pending on first");
     await secondary.click();
-    await browser.locator("[data-ide-workspace] .cm-content").click();
+    await originalEditor.click();
     await browser.keyboard.press("Control+a");
     await browser.keyboard.press("Control+l");
     await expect(secondary).toContainText("source file");
@@ -79,6 +91,7 @@ test(
     await editor.press("Enter");
     const messages = browser.locator("[data-message-role=user]");
     await expect(messages.filter({ hasText: "third question" })).toBeVisible();
+    await expect(originalEditor).toBeVisible();
     await expect(tabs).toHaveCount(2);
 
     await open("First topic");

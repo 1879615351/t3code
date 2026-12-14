@@ -15,6 +15,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -189,6 +190,11 @@ export function ThreadRouteView({
     }
   }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
 
+  // In IDE mode the editor lives under ChatView. Reuse the view for drafts
+  // just as we do for server threads, so a conversation change can't tear down
+  // the workspace. Normal chat still keeps a draft's identity through promotion.
+  const ide = useIdeWorkspaceStore((state) => state.mode === "ide");
+  const viewKey = ide ? undefined : (draftId ?? nextHandoffKey?.key);
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
@@ -203,7 +209,7 @@ export function ThreadRouteView({
     } else if (draftSession) {
       view = (
         <ChatView
-          key={target.draftId}
+          key={viewKey}
           draftId={target.draftId}
           environmentId={draftSession.environmentId}
           threadId={draftSession.threadId}
@@ -227,7 +233,7 @@ export function ThreadRouteView({
       // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
         <ChatView
-          key={target.draftId}
+          key={viewKey}
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
@@ -257,7 +263,7 @@ export function ThreadRouteView({
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
-        key={nextHandoffKey?.key}
+        key={viewKey}
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"

@@ -31,6 +31,10 @@ export interface SshAskpassHelperDescriptor {
   readonly files: ReadonlyArray<SshAskpassFile>;
 }
 
+export const NonInteractive = Context.Reference<boolean>("@t3tools/ssh/auth/NonInteractive", {
+  defaultValue: () => false,
+});
+
 export interface SshAuthOptions {
   readonly authSecret?: string | null;
   readonly batchMode?: "yes" | "no";
@@ -221,7 +225,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
 > {
   const baseEnv = { ...input.baseEnv };
   if (!input.interactiveAuth) {
-    return baseEnv;
+    return (yield* NonInteractive) ? { ...baseEnv, SSH_ASKPASS_REQUIRE: "never" } : baseEnv;
   }
 
   const platform = yield* HostProcess.Platform;

@@ -305,7 +305,10 @@ export default function DiffPanel({
   const [baseRefQuery, setBaseRefQuery] = useState("");
   const [baseRefPickerOpen, setBaseRefPickerOpen] = useState(false);
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
-  const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
+  const [openCommitMenu, setOpenCommitMenu] = useState<{
+    readonly revision: string | undefined;
+    readonly data: ReviewBranchCommitsResult;
+  } | null>(null);
 
   const routeThreadRef = useThreadRouteRef();
   const activeThreadId = routeThreadRef?.threadId ?? null;
@@ -613,17 +616,22 @@ export default function DiffPanel({
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
   // The repository the preview reads; the same query as the thread folder's when they match.
   const gitCwdStatusQuery = useEnvironmentQuery(
-    branchDiffPreviewInput && selectedCommitSha === null && activeThread && gitCwd
+    visible && isGitRepo && canReadFiles && activeThread && gitCwd
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
-          input: { cwd: gitCwd },
+          input: {
+            cwd: gitCwd,
+            includeRemote: !!branchDiffPreviewInput && selectedCommitSha === null,
+          },
         })
       : null,
   );
   const statusRevision =
-    selectedGitScope === "unstaged"
-      ? workingTreeStatusRevision(gitCwdStatusQuery.data)
-      : branchChangesStatusRevision(gitCwdStatusQuery.data);
+    selectedCommitSha !== null
+      ? undefined
+      : selectedGitScope === "unstaged"
+        ? workingTreeStatusRevision(gitCwdStatusQuery.data)
+        : branchChangesStatusRevision(gitCwdStatusQuery.data);
   // Read under the workspace mutation id so mutations made while hidden still refetch on show.
   const branchDiffPreviewAtom =
     branchDiffPreviewInput && activeThread
@@ -651,19 +659,35 @@ export default function DiffPanel({
     ) ?? 0;
   const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
+  const branchRevision = gitCwdStatusQuery.data
+    ? JSON.stringify([
+        activeThread?.environmentId,
+        gitCwd,
+        rememberedBaseRef,
+        gitCwdStatusQuery.data.refName,
+        gitCwdStatusQuery.data.headOid,
+        gitCwdStatusQuery.data.refsRevision,
+      ])
+    : undefined;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && isGitRepo && canReadFiles && activeThread && gitCwd
-      ? reviewEnvironment.branchCommits({
-          environmentId: activeThread.environmentId,
-          input: {
-            cwd: gitCwd,
-            ...(rememberedBaseRef ? { baseRef: rememberedBaseRef } : {}),
-          },
-        })
+      ? revisionedQuery(
+          reviewEnvironment.branchCommits({
+            environmentId: activeThread.environmentId,
+            input: {
+              cwd: gitCwd,
+              ...(rememberedBaseRef ? { baseRef: rememberedBaseRef } : {}),
+            },
+          }),
+          branchRevision,
+        )
       : null,
     messages,
   );
-  const branchCommits = openCommitMenu ?? branchCommitsQuery.data;
+  const branchCommits =
+    openCommitMenu && openCommitMenu.revision === branchRevision
+      ? openCommitMenu.data
+      : branchCommitsQuery.data;
   const activeThreadRefreshKey = panelThreadRef
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}`
     : null;
@@ -1388,9 +1412,13 @@ export default function DiffPanel({
             {turnDiffsOnly ? null : (
               <DropdownMenuSub
                 onOpenChange={(open) => {
-                  setOpenCommitMenu(open ? (branchCommitsQuery.data ?? null) : null);
+                  setOpenCommitMenu(
+                    open && branchCommitsQuery.data
+                      ? { revision: branchRevision, data: branchCommitsQuery.data }
+                      : null,
+                  );
                   if (!open) return;
-                  // The menu keeps the list it opened with; the refreshed one shows next time.
+                  // Keep rows still under the pointer while the checkout stays the same.
                   branchCommitsQuery.refresh();
                 }}
               >

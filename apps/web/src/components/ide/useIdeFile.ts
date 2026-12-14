@@ -21,6 +21,7 @@ import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
 
 export interface IdeFileState {
+  readonly diskRevision: string | null;
   /** Null while loading, and for a file that is missing or binary. */
   readonly contents: string | null;
   readonly missing: boolean;
@@ -74,6 +75,7 @@ export function useIdeFile(
   const data = path === null ? null : (optimistic?.data ?? read);
   const missing = data?.exists === false;
   return {
+    diskRevision: !optimistic && !result.waiting && !failure ? (read?.revision ?? null) : null,
     contents: data === null || missing || binary ? null : data.contents,
     missing,
     binary,

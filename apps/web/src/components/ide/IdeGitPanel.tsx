@@ -1,16 +1,27 @@
-import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  GitWorkingTreeActionKind,
-  GitWorkingTreeStateResult,
-  ReviewDiffFileStat,
-  ReviewHistoryCommit,
+import { useAtomMount } from "@effect/atom-react";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthFilesystemWriteScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  type GitWorkingTreeActionKind,
+  type GitWorkingTreeStateResult,
+  type ReviewDiffFileStat,
+  type ReviewHistoryCommit,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
   FileClockIcon,
@@ -22,32 +33,48 @@ import {
   Undo2Icon,
   UploadIcon,
 } from "lucide-react";
-import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { toBranchActionErrorMessage } from "~/components/BranchToolbar.logic";
+import { RepositoryBranchPicker } from "~/components/RepositoryBranchPicker";
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { RelativeTime } from "~/components/RelativeTime";
 import { Button } from "~/components/ui/button";
 import { CollapsibleSectionHeader } from "~/components/ui/collapsible-section-header";
 import { Input } from "~/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/menu";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-
 import { useTheme } from "~/hooks/useTheme";
 import { ideDiffTab, ideFileTab, ideRevisionTab, type IdeTabSpec } from "~/ideWorkspaceStore";
 import { cn, randomUUID } from "~/lib/utils";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
+import { useEnvironmentScope } from "~/state/session";
 import { useGitStackedAction } from "~/state/sourceControlActions";
-import { vcsEnvironment } from "~/state/vcs";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 
 import { ideExplainCommitDraft } from "./ideAgentActions";
-import { pathBaseName, pathDirectory, repoPathToWorkspacePath, shortRef } from "./idePaths";
+import {
+  type IdeGitFolder,
+  ideGitFile,
+  pathBaseName,
+  pathDirectory,
+  repoPathToWorkspacePath,
+  shortRef,
+} from "./idePaths";
 import { runGitWorkingTreeAction, runGitWorkingTreeState } from "./useIdeLsp";
 
 const HISTORY_PAGE_SIZE = 50;
@@ -59,8 +86,7 @@ interface IdeGitPanelProps {
   /** The active tab's workspace file, whose history the panel lists. */
   readonly activeFilePath: string | null;
   readonly onOpenTab: (spec: IdeTabSpec, preview: boolean) => void;
-  /** Null when the thread cannot start a side chat. */
-  readonly onAskInSideChat: ((draft: string) => void) | null;
+  readonly onChatAction: ((draft: string) => void) | null;
   readonly onOpenAgentChanges: (() => void) | null;
 }
 
@@ -77,7 +103,7 @@ function FileRow(props: {
   const { resolvedTheme } = useTheme();
   const directory = pathDirectory(props.path);
   return (
-    <div className="group/filerow flex h-6 min-w-0 items-center gap-0.5 rounded-sm pe-1 hover:bg-accent/60">
+    <div className="group/filerow flex h-6 pointer-coarse:h-10 min-w-0 items-center gap-0.5 rounded-sm pe-1 hover:bg-accent/60">
       {props.onToggleChecked ? (
         <input
           type="checkbox"
@@ -103,7 +129,7 @@ function FileRow(props: {
           theme={resolvedTheme}
           className="size-3.5 shrink-0"
         />
-        <span className="shrink-0 text-foreground">{pathBaseName(props.path)}</span>
+        <span className="min-w-0 truncate text-foreground">{pathBaseName(props.path)}</span>
         {directory ? (
           <span className="min-w-0 truncate text-muted-foreground">{directory}</span>
         ) : null}
@@ -118,7 +144,7 @@ function FileRow(props: {
         </span>
       </SharedTooltipTrigger>
       {props.actions ? (
-        <span className="flex shrink-0 items-center opacity-0 group-hover/filerow:opacity-100 focus-within:opacity-100">
+        <span className="flex shrink-0 items-center opacity-0 pointer-coarse:opacity-100 group-hover/filerow:opacity-100 focus-within:opacity-100">
           {props.actions}
         </span>
       ) : null}
@@ -126,59 +152,62 @@ function FileRow(props: {
   );
 }
 
-function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: string | undefined }) {
+type GitOperation = "switch" | "refresh" | "index" | "commit";
+
+function WorkingTreeChanges(
+  props: IdeGitPanelProps & {
+    readonly data: VcsStatusResult;
+    readonly operation: GitOperation | null;
+    readonly setOperation: (operation: GitOperation | null) => void;
+    readonly onRefresh: () => Promise<void>;
+    readonly indexReload: number;
+    readonly canCommit: boolean;
+  },
+) {
   const gt = useGT();
+  const { data, operation, setOperation } = props;
+  const canChangeIndex = useEnvironmentScope(props.environmentId, AuthFilesystemWriteScope);
+  const [stagedOpen, setStagedOpen] = useState(true);
+  const [unstagedOpen, setUnstagedOpen] = useState(true);
   const [commitMessage, setCommitMessage] = useState("");
   const [excludedPaths, setExcludedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [commitError, setCommitError] = useState<string | null>(null);
-  const [isCommitting, setIsCommitting] = useState(false);
-  const [isMutatingIndex, setIsMutatingIndex] = useState(false);
   const [indexState, setIndexState] = useState<{
     readonly key: string;
-    readonly value: GitWorkingTreeStateResult;
+    readonly value: GitWorkingTreeStateResult | null;
   } | null>(null);
-  const [indexRefreshNonce, setIndexRefreshNonce] = useState(0);
   const stackedAction = useGitStackedAction({
     environmentId: props.environmentId,
     cwd: props.cwd,
   });
-  const status = useAtomValue(
-    vcsEnvironment.status({
-      environmentId: props.environmentId,
-      input: { cwd: props.cwd, omitWorkingTreeFiles: false },
-    }),
-  );
-  const data = AsyncResult.getOrElse(status, () => null);
-  const filesDigest = data?.workingTree.filesDigest ?? null;
-  const indexRefreshKey = `${props.workspaceRevision ?? ""}\u0000${filesDigest ?? ""}\u0000${indexRefreshNonce}`;
+  const indexRefreshKey = JSON.stringify([
+    props.workspaceRevision,
+    props.indexReload,
+    data.workingTree.indexDigest,
+    workingTreeStatusRevision(data),
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Git staged/unstaged index state whenever workspace or VCS status digest changes
   useEffect(() => {
+    if (!data.hasWorkingTreeChanges) return;
     let cancelled = false;
     void runGitWorkingTreeState(props.environmentId, props.cwd).then((res) => {
-      if (!cancelled && res) setIndexState({ key: indexRefreshKey, value: res });
+      if (!cancelled) setIndexState({ key: indexRefreshKey, value: res });
     });
     return () => {
       cancelled = true;
     };
-  }, [props.environmentId, props.cwd, indexRefreshKey]);
+  }, [props.environmentId, props.cwd, data.hasWorkingTreeChanges, indexRefreshKey]);
 
-  const resolvedIndexState = indexState?.value ?? null;
-
-  if (data === null) {
-    return status.waiting ? (
+  if (data.hasWorkingTreeChanges && indexState?.key !== indexRefreshKey) {
+    return (
       <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
         <Spinner size="sm" /> <T>Loading changes…</T>
       </div>
-    ) : null;
-  }
-  if (!data.isRepo) {
-    return (
-      <p className="px-3 py-2 text-xs text-muted-foreground">
-        <T>This folder is not a Git repository.</T>
-      </p>
     );
   }
+  const resolvedIndexState = data.hasWorkingTreeChanges ? (indexState?.value ?? null) : null;
+  const indexDisabled = !canChangeIndex || operation !== null || resolvedIndexState === null;
   const files = data.workingTree.files.flatMap((file) => {
     const path = repoPathToWorkspacePath(file.path, data.workingTree.rootPath, props.cwd);
     return path === null ? [] : [{ ...file, path, repoPath: file.path }];
@@ -235,19 +264,11 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
     );
   }
 
-  const refreshGitState = async () => {
-    await runAtomCommand(appAtomRegistry, vcsEnvironment.refreshStatus, {
-      environmentId: props.environmentId,
-      input: { cwd: props.cwd },
-    });
-    setIndexRefreshNonce((n) => n + 1);
-  };
-
   const runIndexAction = async (
     action: GitWorkingTreeActionKind,
     paths?: ReadonlyArray<string>,
   ) => {
-    if (isMutatingIndex || isCommitting) return;
+    if (indexDisabled) return;
     if (action === "discard") {
       const prompt =
         paths && paths.length > 0
@@ -255,8 +276,8 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
           : gt`Discard ALL unstaged changes and untracked files? This cannot be undone.`;
       if (!window.confirm(prompt)) return;
     }
-    setIsMutatingIndex(true);
-    try {
+    setOperation("index");
+    const perform = async () => {
       const res = await runGitWorkingTreeAction(props.environmentId, props.cwd, action, paths);
       if (!res?.ok) {
         toastManager.add({
@@ -271,10 +292,9 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
         });
         return;
       }
-      await refreshGitState();
-    } finally {
-      setIsMutatingIndex(false);
-    }
+      await props.onRefresh();
+    };
+    await perform().finally(() => setOperation(null));
   };
 
   const hasStaged = stagedEntries.length > 0;
@@ -291,34 +311,43 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
     });
   };
 
+  const commitDisabled =
+    !props.canCommit ||
+    operation !== null ||
+    resolvedIndexState === null ||
+    commitTargetPaths.length === 0;
   const runCommit = async (action: "commit" | "commit_push") => {
-    if (commitTargetPaths.length === 0 || isCommitting) return;
+    if (commitDisabled) return;
     setCommitError(null);
-    setIsCommitting(true);
-    try {
+    setOperation("commit");
+    const perform = async () => {
       const trimmed = commitMessage.trim();
       const result = await stackedAction.run({
         actionId: randomUUID(),
         action,
+        ...(data.refName ? { expectedBranch: data.refName } : {}),
         ...(trimmed ? { commitMessage: trimmed } : {}),
         ...(hasStaged || selectedUnstagedFiles.length < unstagedEntries.length
           ? { filePaths: commitTargetPaths }
           : {}),
       });
       if (result._tag === "Failure") {
-        setCommitError(gt`Commit failed. Check the repository state and try again.`);
+        setCommitError(
+          isAtomCommandInterrupted(result)
+            ? gt`Commit failed. Check the repository state and try again.`
+            : toBranchActionErrorMessage(squashAtomCommandFailure(result)),
+        );
         return;
       }
       setCommitMessage("");
       setExcludedPaths(new Set());
-      await refreshGitState();
+      await props.onRefresh();
       toastManager.add({
         type: "success",
         title: action === "commit_push" ? gt`Committed and pushed` : gt`Changes committed`,
       });
-    } finally {
-      setIsCommitting(false);
-    }
+    };
+    await perform().finally(() => setOperation(null));
   };
 
   return (
@@ -327,7 +356,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
         <textarea
           rows={2}
           value={commitMessage}
-          disabled={isCommitting}
+          disabled={operation === "commit" || operation === "switch"}
           placeholder={gt`Commit message (optional, auto-generated if empty)…`}
           aria-label={gt`Commit message`}
           className="w-full resize-none rounded-md border border-border/70 bg-background px-2 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
@@ -339,16 +368,18 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
             }
           }}
         />
-        {commitError ? <p className="text-3xs text-destructive-foreground">{commitError}</p> : null}
+        {commitError ? (
+          <p className="text-3xs break-words text-destructive-foreground">{commitError}</p>
+        ) : null}
         <div className="flex items-center gap-1.5">
           <Button
             size="micro"
             variant="default"
             className="flex-1"
-            disabled={commitTargetPaths.length === 0 || isCommitting || isMutatingIndex}
+            disabled={commitDisabled}
             onClick={() => void runCommit("commit")}
           >
-            {isCommitting ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
+            {operation === "commit" ? <Spinner size="sm" /> : <CheckIcon className="size-3" />}
             {hasStaged ? (
               <T>
                 Commit staged (<Var>{commitTargetPaths.length}</Var>)
@@ -364,7 +395,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
               <Button
                 size="icon-micro"
                 variant="outline"
-                disabled={commitTargetPaths.length === 0 || isCommitting || isMutatingIndex}
+                disabled={commitDisabled}
                 aria-label={gt`Commit and push`}
                 onClick={() => void runCommit("commit_push")}
               />
@@ -378,18 +409,22 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
 
       {stagedEntries.length > 0 ? (
         <div className="mb-1">
-          <div className="flex items-center justify-between px-2 py-1 text-3xs font-medium text-muted-foreground">
-            <span>
+          <div className="flex items-center pe-2">
+            <CollapsibleSectionHeader
+              variant="panel"
+              expanded={stagedOpen}
+              onClick={() => setStagedOpen(!stagedOpen)}
+            >
               <T>
                 Staged Changes (<Var>{stagedEntries.length}</Var>)
               </T>
-            </span>
+            </CollapsibleSectionHeader>
             <SharedTooltipTrigger
               render={
                 <Button
                   size="icon-micro"
                   variant="ghost"
-                  disabled={isMutatingIndex}
+                  disabled={indexDisabled}
                   aria-label={gt`Unstage all changes`}
                   onClick={() => void runIndexAction("unstage")}
                 />
@@ -399,70 +434,75 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
               <MinusIcon className="size-3" />
             </SharedTooltipTrigger>
           </div>
-          {stagedEntries.map((file) => (
-            <FileRow
-              key={`staged:${file.repoPath}`}
-              path={file.path}
-              detail={file.status}
-              {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
-              {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
-              actions={
-                <>
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost"
-                        disabled={isMutatingIndex}
-                        aria-label={gt`Unstage file`}
-                        onClick={() => void runIndexAction("unstage", [file.repoPath])}
-                      />
-                    }
-                    label={gt`Unstage file`}
-                  >
-                    <MinusIcon className="size-3" />
-                  </SharedTooltipTrigger>
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost"
-                        aria-label={gt`Open file`}
-                        onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
-                      />
-                    }
-                    label={gt`Open file`}
-                  >
-                    <FileCode2Icon />
-                  </SharedTooltipTrigger>
-                </>
-              }
-              onOpen={(preview) =>
-                props.onOpenTab(
-                  ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
-                  preview,
-                )
-              }
-            />
-          ))}
+          {stagedOpen &&
+            stagedEntries.map((file) => (
+              <FileRow
+                key={`staged:${file.repoPath}`}
+                path={file.path}
+                detail={file.status}
+                {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
+                {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
+                actions={
+                  <>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost"
+                          disabled={indexDisabled}
+                          aria-label={gt`Unstage file`}
+                          onClick={() => void runIndexAction("unstage", [file.repoPath])}
+                        />
+                      }
+                      label={gt`Unstage file`}
+                    >
+                      <MinusIcon className="size-3" />
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost"
+                          aria-label={gt`Open file`}
+                          onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                        />
+                      }
+                      label={gt`Open file`}
+                    >
+                      <FileCode2Icon />
+                    </SharedTooltipTrigger>
+                  </>
+                }
+                onOpen={(preview) =>
+                  props.onOpenTab(
+                    ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
+                    preview,
+                  )
+                }
+              />
+            ))}
         </div>
       ) : null}
 
       {unstagedEntries.length > 0 ? (
         <div>
-          <div className="flex items-center justify-between px-2 py-1 text-3xs font-medium text-muted-foreground">
-            <span>
+          <div className="flex items-center pe-2">
+            <CollapsibleSectionHeader
+              variant="panel"
+              expanded={unstagedOpen}
+              onClick={() => setUnstagedOpen(!unstagedOpen)}
+            >
               <T>
                 Changes (<Var>{unstagedEntries.length}</Var>)
               </T>
-            </span>
+            </CollapsibleSectionHeader>
             <div className="flex items-center gap-0.5">
               <SharedTooltipTrigger
                 render={
                   <Button
                     size="icon-micro"
                     variant="ghost"
-                    disabled={isMutatingIndex}
+                    disabled={indexDisabled}
                     aria-label={gt`Discard all changes`}
                     onClick={() => void runIndexAction("discard")}
                   />
@@ -476,7 +516,7 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
                   <Button
                     size="icon-micro"
                     variant="ghost"
-                    disabled={isMutatingIndex}
+                    disabled={indexDisabled}
                     aria-label={gt`Stage all changes`}
                     onClick={() => void runIndexAction("stage")}
                   />
@@ -487,72 +527,73 @@ function WorkingTreeChanges(props: IdeGitPanelProps & { readonly repoRoot: strin
               </SharedTooltipTrigger>
             </div>
           </div>
-          {unstagedEntries.map((file) => (
-            <FileRow
-              key={`unstaged:${file.repoPath}`}
-              path={file.path}
-              detail={file.untracked ? "U" : file.status}
-              {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
-              {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
-              {...(!hasStaged
-                ? {
-                    checked: !excludedPaths.has(file.repoPath),
-                    onToggleChecked: () => toggleFile(file.repoPath),
-                  }
-                : {})}
-              actions={
-                <>
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost"
-                        disabled={isMutatingIndex}
-                        aria-label={gt`Discard file changes`}
-                        onClick={() => void runIndexAction("discard", [file.repoPath])}
-                      />
+          {unstagedOpen &&
+            unstagedEntries.map((file) => (
+              <FileRow
+                key={`unstaged:${file.repoPath}`}
+                path={file.path}
+                detail={file.untracked ? "U" : file.status}
+                {...(file.insertions !== undefined ? { additions: file.insertions } : {})}
+                {...(file.deletions !== undefined ? { deletions: file.deletions } : {})}
+                {...(!hasStaged
+                  ? {
+                      checked: !excludedPaths.has(file.repoPath),
+                      onToggleChecked: () => toggleFile(file.repoPath),
                     }
-                    label={gt`Discard file changes`}
-                  >
-                    <Undo2Icon className="size-3" />
-                  </SharedTooltipTrigger>
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost"
-                        disabled={isMutatingIndex}
-                        aria-label={gt`Stage file`}
-                        onClick={() => void runIndexAction("stage", [file.repoPath])}
-                      />
-                    }
-                    label={gt`Stage file`}
-                  >
-                    <PlusIcon className="size-3" />
-                  </SharedTooltipTrigger>
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-micro"
-                        variant="ghost"
-                        aria-label={gt`Open file`}
-                        onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
-                      />
-                    }
-                    label={gt`Open file`}
-                  >
-                    <FileCode2Icon />
-                  </SharedTooltipTrigger>
-                </>
-              }
-              onOpen={(preview) =>
-                props.onOpenTab(
-                  ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
-                  preview,
-                )
-              }
-            />
-          ))}
+                  : {})}
+                actions={
+                  <>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost"
+                          disabled={indexDisabled}
+                          aria-label={gt`Discard file changes`}
+                          onClick={() => void runIndexAction("discard", [file.repoPath])}
+                        />
+                      }
+                      label={gt`Discard file changes`}
+                    >
+                      <Undo2Icon className="size-3" />
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost"
+                          disabled={indexDisabled}
+                          aria-label={gt`Stage file`}
+                          onClick={() => void runIndexAction("stage", [file.repoPath])}
+                        />
+                      }
+                      label={gt`Stage file`}
+                    >
+                      <PlusIcon className="size-3" />
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-micro"
+                          variant="ghost"
+                          aria-label={gt`Open file`}
+                          onClick={() => props.onOpenTab(ideFileTab(file.path), false)}
+                        />
+                      }
+                      label={gt`Open file`}
+                    >
+                      <FileCode2Icon />
+                    </SharedTooltipTrigger>
+                  </>
+                }
+                onOpen={(preview) =>
+                  props.onOpenTab(
+                    ideDiffTab({ ref: "HEAD", path: file.path }, { ref: null, path: file.path }),
+                    preview,
+                  )
+                }
+              />
+            ))}
         </div>
       ) : null}
       {data.workingTree.filesOmitted ? (
@@ -602,7 +643,7 @@ function CommitDetail(
   const body = full.data?.commits[0]?.body?.trim();
   const files = preview.data?.sources.find((source) => source.kind === "commit")?.files ?? [];
   const toWorkspace = (path: string) => repoPathToWorkspacePath(path, props.repoRoot, props.cwd);
-  const { onAskInSideChat } = props;
+  const { onChatAction } = props;
   const totalAdditions = files.reduce((sum, file) => sum + file.additions, 0);
   const totalDeletions = files.reduce((sum, file) => sum + file.deletions, 0);
   return (
@@ -622,13 +663,13 @@ function CommitDetail(
         >
           <CopyIcon />
         </SharedTooltipTrigger>
-        {onAskInSideChat ? (
+        {onChatAction ? (
           <Button
             size="micro"
             variant="ghost"
             className="ml-auto"
             onClick={() =>
-              onAskInSideChat(
+              onChatAction(
                 ideExplainCommitDraft(
                   { ...commit, ...(body ? { body } : {}) },
                   files.map((file) => file.path),
@@ -785,28 +826,48 @@ function CommitRow(props: {
   );
 }
 
+interface HistoryProps extends IdeGitPanelProps {
+  readonly branch: string | null;
+  readonly headOid: string | null | undefined;
+  readonly historyRevision: string;
+  readonly repoRoot: string | undefined;
+}
+
+function useHistory(
+  props: HistoryProps,
+  filter: { path?: string; cursor?: number; query?: string },
+) {
+  // Pin every page to one commit. Decorations can still change when two branches share a tip.
+  return useEnvironmentQuery(
+    revisionedQuery(
+      reviewEnvironment.commitHistory({
+        environmentId: props.environmentId,
+        input: {
+          cwd: props.cwd,
+          limit: HISTORY_PAGE_SIZE,
+          ...(props.headOid ? { ref: props.headOid } : {}),
+          ...filter,
+        },
+      }),
+      props.historyRevision,
+    ),
+  );
+}
+
 function HistoryPage(
-  props: IdeGitPanelProps & {
+  props: HistoryProps & {
     readonly cursor: number;
     readonly query: string;
     readonly isLast: boolean;
     readonly expandedSha: string | null;
-    readonly repoRoot: string | undefined;
     readonly onToggle: (sha: string) => void;
     readonly onLoadMore: (cursor: number) => void;
   },
 ) {
-  const history = useEnvironmentQuery(
-    reviewEnvironment.commitHistory({
-      environmentId: props.environmentId,
-      input: {
-        cwd: props.cwd,
-        limit: HISTORY_PAGE_SIZE,
-        ...(props.cursor > 0 ? { cursor: props.cursor } : {}),
-        ...(props.query ? { query: props.query } : {}),
-      },
-    }),
-  );
+  const history = useHistory(props, {
+    ...(props.cursor > 0 ? { cursor: props.cursor } : {}),
+    ...(props.query ? { query: props.query } : {}),
+  });
   if (history.data === null) {
     return history.error ? (
       <p className="px-3 py-2 text-xs text-destructive-foreground">{history.error}</p>
@@ -848,52 +909,51 @@ function HistoryPage(
   );
 }
 
-function CommitHistory(props: IdeGitPanelProps & { readonly repoRoot: string | undefined }) {
+function CommitHistory(props: HistoryProps) {
   const gt = useGT();
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 250);
-  const [pages, setPages] = useState<{ readonly query: string; readonly cursors: number[] }>({
-    query: "",
-    cursors: [0],
-  });
-  const cursors = pages.query === query ? pages.cursors : [0];
-  const [expandedSha, setExpandedSha] = useState<string | null>(null);
   return (
     <div className="pb-2">
       <div className="px-2 pb-1">
         <Input
           size="sm"
           type="search"
+          maxLength={200}
           value={search}
           placeholder={gt`Search commit messages`}
           aria-label={gt`Search commit messages`}
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
       </div>
-      {cursors.map((cursor, index) => (
-        <HistoryPage
-          key={`${query}:${cursor}`}
-          {...props}
-          cursor={cursor}
-          query={query}
-          isLast={index === cursors.length - 1}
-          expandedSha={expandedSha}
-          onToggle={(sha) => setExpandedSha((current) => (current === sha ? null : sha))}
-          onLoadMore={(next) => setPages({ query, cursors: [...cursors, next] })}
-        />
-      ))}
+      <HistoryPages
+        key={JSON.stringify([props.branch, props.headOid, query])}
+        {...props}
+        query={query}
+      />
     </div>
   );
 }
 
-function FileHistory(props: IdeGitPanelProps & { readonly path: string }) {
+function HistoryPages(props: HistoryProps & { readonly query: string }) {
+  const [cursors, setCursors] = useState([0]);
+  const [expandedSha, setExpandedSha] = useState<string | null>(null);
+  return cursors.map((cursor, index) => (
+    <HistoryPage
+      key={cursor}
+      {...props}
+      cursor={cursor}
+      isLast={index === cursors.length - 1}
+      expandedSha={expandedSha}
+      onToggle={(sha) => setExpandedSha((current) => (current === sha ? null : sha))}
+      onLoadMore={(next) => setCursors([...cursors, next])}
+    />
+  ));
+}
+
+function FileHistory(props: HistoryProps & { readonly path: string }) {
   const gt = useGT();
-  const history = useEnvironmentQuery(
-    reviewEnvironment.commitHistory({
-      environmentId: props.environmentId,
-      input: { cwd: props.cwd, path: props.path, limit: HISTORY_PAGE_SIZE },
-    }),
-  );
+  const history = useHistory(props, { path: props.path });
   if (history.data === null) {
     return history.error ? (
       <p className="px-3 py-2 text-xs text-destructive-foreground">{history.error}</p>
@@ -947,7 +1007,7 @@ function FileHistory(props: IdeGitPanelProps & { readonly path: string }) {
                 ) : null}
               </span>
             </button>
-            <span className="flex shrink-0 items-center opacity-0 group-hover/history:opacity-100 focus-within:opacity-100">
+            <span className="flex shrink-0 items-center opacity-0 pointer-coarse:opacity-100 group-hover/history:opacity-100 focus-within:opacity-100">
               <SharedTooltipTrigger
                 render={
                   <Button
@@ -992,8 +1052,84 @@ function FileHistory(props: IdeGitPanelProps & { readonly path: string }) {
 
 type GitSection = "changes" | "fileHistory" | "history";
 
-export function IdeGitPanel(props: IdeGitPanelProps) {
+function repositoryTab(tab: IdeTabSpec, prefix: string): IdeTabSpec {
+  if (!prefix) return tab;
+  switch (tab.kind) {
+    case "file":
+      return ideFileTab(prefix + tab.relativePath);
+    case "file-revision":
+      return ideRevisionTab(prefix + tab.relativePath, tab.ref);
+    case "diff":
+      return ideDiffTab(
+        tab.base && { ...tab.base, path: prefix + tab.base.path },
+        tab.head && { ...tab.head, path: prefix + tab.head.path },
+      );
+    case "external-file":
+      return tab;
+  }
+}
+
+export function IdeGitPanel(
+  props: IdeGitPanelProps & {
+    readonly gitFolders: readonly IdeGitFolder[];
+    readonly pendingPaths: ReadonlySet<string>;
+  },
+) {
   const gt = useGT();
+  const { environmentId, cwd, gitFolders } = props;
+  const active = props.activeFilePath ? ideGitFile(cwd, gitFolders, props.activeFilePath) : null;
+  const [selectedCwd, setSelectedCwd] = useState(active?.cwd ?? null);
+  const rootStatus = useEnvironmentQuery(
+    gitFolders.length
+      ? vcsEnvironment.status({ environmentId, input: { cwd, includeRemote: false } })
+      : null,
+  );
+  const root = { cwd, name: pathBaseName(cwd), prefix: "" };
+  const repositories = rootStatus.data?.isRepo === false ? gitFolders : [root, ...gitFolders];
+  const selected = repositories.find((repo) => repo.cwd === selectedCwd) ?? repositories[0] ?? root;
+  return (
+    <>
+      {gitFolders.length > 0 ? (
+        <div className="px-2 pt-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button size="xs" variant="ghost-muted" />}
+              disabled={repositories.length === 1}
+              className="max-w-full"
+              aria-label={gt`Repository: ${{ name: selected.name }}`}
+            >
+              <span className="truncate">{selected.name}</span>
+              {repositories.length > 1 ? <ChevronDownIcon /> : null}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={selected.cwd} onValueChange={setSelectedCwd}>
+                {repositories.map((repo) => (
+                  <DropdownMenuRadioItem key={repo.cwd} value={repo.cwd} closeOnClick>
+                    {repo.name}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ) : null}
+      <GitRepositoryPanel
+        key={selected.cwd}
+        {...props}
+        cwd={selected.cwd}
+        activeFilePath={active?.cwd === selected.cwd ? active.path : null}
+        pendingSave={[...props.pendingPaths].some(
+          (path) => ideGitFile(cwd, gitFolders, path).cwd === selected.cwd,
+        )}
+        onOpenTab={(tab, preview) => props.onOpenTab(repositoryTab(tab, selected.prefix), preview)}
+      />
+    </>
+  );
+}
+
+function GitRepositoryPanel(props: IdeGitPanelProps & { readonly pendingSave: boolean }) {
+  const gt = useGT();
+  const { environmentId, cwd, onOpenAgentChanges, activeFilePath } = props;
   const [collapsed, setCollapsed] = useState<ReadonlySet<GitSection>>(() => new Set());
   const toggle = (section: GitSection) =>
     setCollapsed((current) => {
@@ -1001,75 +1137,187 @@ export function IdeGitPanel(props: IdeGitPanelProps) {
       if (!next.delete(section)) next.add(section);
       return next;
     });
-  // Shares the chat's status stream; asking for files upgrades it while this panel shows.
-  const status = useAtomValue(
-    vcsEnvironment.status({
-      environmentId: props.environmentId,
-      input: { cwd: props.cwd, omitWorkingTreeFiles: false },
-    }),
+  const [operation, setOperation] = useState<GitOperation | null>(null);
+  const [reload, setReload] = useState(0);
+  const [indexReload, setIndexReload] = useState(0);
+  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
+  const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
+  useAtomMount(vcsStatusRevalidation({ environmentId, cwd }));
+  const status = useEnvironmentQuery(
+    vcsEnvironment.status({ environmentId, input: { cwd, omitWorkingTreeFiles: false } }),
   );
-  const repoRoot = AsyncResult.getOrElse(status, () => null)?.workingTree.rootPath;
-  const { onOpenAgentChanges, activeFilePath } = props;
+  const { data } = status;
+  const switchDisabled = operation !== null || !canWrite || props.pendingSave;
+  const checkout = async (refName: string) => {
+    if (switchDisabled || refName === data?.refName) return;
+    setOperation("switch");
+    const result = await switchRef({ environmentId, input: { cwd, refName } });
+    setOperation(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to switch ref.`,
+        description: toBranchActionErrorMessage(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+  const refresh = async () => {
+    const result = await refreshStatus({
+      environmentId,
+      input: { cwd, localOnly: true, omitResult: true },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Refresh failed.`,
+        description: toBranchActionErrorMessage(squashAtomCommandFailure(result)),
+      });
+    }
+    setIndexReload((n) => n + 1);
+  };
+  const refreshPanel = async () => {
+    if (operation !== null) return;
+    setOperation("refresh");
+    await refresh();
+    setReload((n) => n + 1);
+    setOperation(null);
+  };
+  if (!data) {
+    return status.error ? (
+      <div className="px-3 py-2 text-xs text-destructive-foreground">
+        {status.error}
+        <Button size="micro" variant="ghost" onClick={status.refresh}>{gt`Refresh`}</Button>
+      </div>
+    ) : (
+      <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+        <Spinner size="sm" /> <T>Loading changes…</T>
+      </div>
+    );
+  }
+  if (!data.isRepo) {
+    return (
+      <p className="px-3 py-2 text-xs text-muted-foreground">
+        <T>This folder is not a Git repository.</T>
+      </p>
+    );
+  }
+  const historyProps = {
+    ...props,
+    branch: data.refName,
+    headOid: data.headOid,
+    repoRoot: data.workingTree.rootPath,
+    historyRevision: JSON.stringify([
+      data.refName,
+      data.refsRevision,
+      reload,
+      data.headOid === undefined ? props.workspaceRevision : null,
+    ]),
+  };
   return (
-    <ScrollArea className="min-h-0 flex-1" scrollFade>
-      <div className="py-1">
-        <CollapsibleSectionHeader
-          variant="panel"
-          expanded={!collapsed.has("changes")}
-          onClick={() => toggle("changes")}
-          accessory={
-            onOpenAgentChanges ? (
+    <>
+      <div className="flex min-w-0 items-center gap-1 px-2 pt-1.5 pb-1">
+        <div className="min-w-0 flex-1">
+          <RepositoryBranchPicker
+            environmentId={environmentId}
+            cwd={cwd}
+            value={data.refName ?? ""}
+            disabled={switchDisabled}
+            onValueChange={(name) => void checkout(name)}
+          />
+        </div>
+        {operation === "switch" ? (
+          <Spinner size="sm" />
+        ) : data.headOid ? (
+          <SharedTooltipTrigger
+            render={<span className="font-mono text-3xs text-muted-foreground" />}
+            label={data.headOid}
+          >
+            {shortRef(data.headOid)}
+          </SharedTooltipTrigger>
+        ) : null}
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-micro"
+              variant="ghost"
+              aria-label={gt`Refresh`}
+              disabled={operation !== null}
+              onClick={() => void refreshPanel()}
+            />
+          }
+          label={gt`Refresh`}
+        >
+          <RefreshIcon refreshing={operation === "refresh"} />
+        </SharedTooltipTrigger>
+      </div>
+      <ScrollArea className="min-h-0 flex-1" scrollFade>
+        <div className="py-1">
+          <div className="flex items-center pe-2">
+            <CollapsibleSectionHeader
+              variant="panel"
+              expanded={!collapsed.has("changes")}
+              onClick={() => toggle("changes")}
+            >
+              <T>Changes</T>
+            </CollapsibleSectionHeader>
+            {onOpenAgentChanges ? (
               <SharedTooltipTrigger
                 render={
                   <Button
                     size="icon-micro"
                     variant="ghost"
                     aria-label={gt`Review agent changes`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenAgentChanges();
-                    }}
+                    onClick={onOpenAgentChanges}
                   />
                 }
                 label={gt`Review agent changes and checkpoints`}
               >
                 <BotIcon />
               </SharedTooltipTrigger>
-            ) : undefined
-          }
-        >
-          <T>Changes</T>
-        </CollapsibleSectionHeader>
-        {collapsed.has("changes") ? null : <WorkingTreeChanges {...props} repoRoot={repoRoot} />}
-        {activeFilePath ? (
-          <>
-            <CollapsibleSectionHeader
-              variant="panel"
-              expanded={!collapsed.has("fileHistory")}
-              onClick={() => toggle("fileHistory")}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <FileClockIcon className="size-3" />
-                {gt`History of ${{ file: pathBaseName(activeFilePath) }}`}
-              </span>
-            </CollapsibleSectionHeader>
-            {collapsed.has("fileHistory") ? null : (
-              <FileHistory key={activeFilePath} {...props} path={activeFilePath} />
-            )}
-          </>
-        ) : null}
-        <CollapsibleSectionHeader
-          variant="panel"
-          expanded={!collapsed.has("history")}
-          onClick={() => toggle("history")}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <HistoryIcon className="size-3" />
-            <T>Commits</T>
-          </span>
-        </CollapsibleSectionHeader>
-        {collapsed.has("history") ? null : <CommitHistory {...props} repoRoot={repoRoot} />}
-      </div>
-    </ScrollArea>
+            ) : null}
+          </div>
+          <div hidden={collapsed.has("changes")}>
+            <WorkingTreeChanges
+              {...props}
+              data={data}
+              indexReload={indexReload}
+              operation={operation}
+              setOperation={setOperation}
+              onRefresh={refresh}
+              canCommit={canWrite}
+            />
+          </div>
+          {activeFilePath ? (
+            <>
+              <CollapsibleSectionHeader
+                variant="panel"
+                expanded={!collapsed.has("fileHistory")}
+                onClick={() => toggle("fileHistory")}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <FileClockIcon className="size-3" />
+                  {gt`History of ${{ file: pathBaseName(activeFilePath) }}`}
+                </span>
+              </CollapsibleSectionHeader>
+              {collapsed.has("fileHistory") ? null : (
+                <FileHistory key={activeFilePath} {...historyProps} path={activeFilePath} />
+              )}
+            </>
+          ) : null}
+          <CollapsibleSectionHeader
+            variant="panel"
+            expanded={!collapsed.has("history")}
+            onClick={() => toggle("history")}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <HistoryIcon className="size-3" />
+              <T>Commits</T>
+            </span>
+          </CollapsibleSectionHeader>
+          {collapsed.has("history") ? null : <CommitHistory {...historyProps} />}
+        </div>
+      </ScrollArea>
+    </>
   );
 }

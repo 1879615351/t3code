@@ -214,6 +214,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ...(options === undefined ? {} : { options }),
       }),
     ),
+  ensureSshLsp: (input) => ipcRenderer.invoke(IpcChannels.ENSURE_SSH_LSP_CHANNEL, input),
   listSshPortForwards: (target) =>
     ipcRenderer.invoke(IpcChannels.LIST_SSH_PORT_FORWARDS_CHANNEL, target),
   addSshPortForward: (input) => ipcRenderer.invoke(IpcChannels.ADD_SSH_PORT_FORWARD_CHANNEL, input),

@@ -13,6 +13,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
+  EnvironmentSupervisor,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -187,8 +188,27 @@ export function currentClientMetadata() {
   });
 }
 
+function sshSignInRequired() {
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    detail: m(msg("Retry to sign in over SSH.")),
+  });
+}
+
 function sshPreparationError(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
+  if (message.includes("[ssh_auth_required]")) return sshSignInRequired();
+  if (message.includes("[ssh_target_changed]")) {
+    return new ConnectionBlockedError({
+      reason: "configuration",
+      detail: m(
+        msg("This SSH alias now points to a different host. Check your SSH configuration."),
+      ),
+    });
+  }
+  if (message.includes("Host key verification failed")) {
+    return new ConnectionBlockedError({ reason: "configuration", detail: message });
+  }
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",
@@ -401,17 +421,18 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     },
   ) {
     const bearerToken = input.bearerToken;
+    const interactive = yield* EnvironmentSupervisor.AllowSshPrompt;
     if (bearerToken !== undefined) {
       const localProxyTargetPort = resolveLocalBackendLoopbackPort(bridge);
       const bootstrap = yield* Effect.tryPromise({
         try: () =>
           bridge.ensureSshEnvironment(input.target, {
             issuePairingToken: false,
+            ...(!interactive ? { nonInteractive: true } : {}),
             ...(localProxyTargetPort === undefined ? {} : { localProxyTargetPort }),
           }),
         catch: sshPreparationError,
       });
-      recordSshReverseProxyPort(input.expectedEnvironmentId, bootstrap.reverseProxyPort);
       // Check identity before sending saved credentials or pairing.
       const descriptor = yield* Effect.tryPromise({
         try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
@@ -435,9 +456,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
       ) {
+        recordSshReverseProxyPort(input.expectedEnvironmentId, bootstrap.reverseProxyPort);
         return { bootstrap, bearerToken };
       }
     }
+    if (!interactive) return yield* sshSignInRequired();
     const provisioned = yield* provisionDesktopSshEnvironment(
       bridge,
       input.target,

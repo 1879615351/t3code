@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
 
-import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import {
+  getLocalStorageItem,
+  removeLocalStorageItem,
+  setLocalStorageItem,
+} from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
@@ -31,6 +35,7 @@ export interface ResizableWidthHandlers {
 export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly width: number;
   readonly setWidth: (width: number) => void;
+  readonly resetWidth: () => void;
   readonly handlers: ResizableWidthHandlers;
 } {
   const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
@@ -105,6 +110,15 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   return {
     width: clampedWidth,
     setWidth: (value) => commitWidth(storageKey, clamp(value)),
+    resetWidth: () => {
+      // Restore the responsive default, even when the current window clamps its width.
+      setWidthState({ storageKey, width: null });
+      try {
+        removeLocalStorageItem(storageKey);
+      } catch (error) {
+        console.error("Could not reset persisted panel width.", error);
+      }
+    },
     handlers: {
       ref: drag.ref,
       onPointerDown: drag.onPointerDown,

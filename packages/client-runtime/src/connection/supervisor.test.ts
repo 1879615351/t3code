@@ -614,6 +614,37 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("only the requested SSH sign-in can prompt, never startup or later reconnects", () =>
+    Effect.gen(function* () {
+      const promptModes: boolean[] = [];
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          Effect.gen(function* () {
+            promptModes.push(yield* EnvironmentSupervisor.AllowSshPrompt);
+            if (attempt <= 2) return yield* blocked();
+            if (attempt === 3) return yield* transient();
+            return PREPARED_CONNECTION;
+          }),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(SSH_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "blocked");
+      yield* supervisor.retryNow;
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "blocked" && promptModes.length === 2,
+      );
+      yield* supervisor.retryNow.pipe(
+        Effect.provideService(EnvironmentSupervisor.AllowSshPrompt, true),
+      );
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust("5 seconds");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(promptModes).toEqual([false, false, true, false]);
+    }),
+  );
+
   it.effect("retries a blocked connection when platform credentials change", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

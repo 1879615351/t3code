@@ -7,6 +7,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { readWorkflowPlan, type WorkflowPlan } from "@t3tools/shared/workflowPlan";
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
@@ -368,6 +369,7 @@ export default function WorkflowDefinitionEditor({
   file,
   away,
   onOpen,
+  onOpenPlan,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -375,6 +377,7 @@ export default function WorkflowDefinitionEditor({
   /** The environment's name while it is not connected. */
   readonly away: string | null;
   readonly onOpen: (file: string | null) => void;
+  readonly onOpenPlan: (plan: WorkflowPlan) => void;
   readonly actions: HTMLElement | null;
 }) {
   const query = useEnvironmentQuery(
@@ -383,6 +386,7 @@ export default function WorkflowDefinitionEditor({
   const canChange = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
   );
+  const canRun = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
   const remove = useAtomCommand(serverEnvironment.deleteWorkflowDefinition, {
     label: "workflow definition delete",
   });
@@ -559,30 +563,49 @@ export default function WorkflowDefinitionEditor({
             </p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {files.map((candidate) => (
-                <li key={candidate.name}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => open(candidate.name)}
-                  >
-                    <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-sm">{candidate.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {candidate.workflows.length === 0
-                          ? gt`Defines no workflows`
-                          : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+              {files.map((candidate) => {
+                const plan =
+                  (canRun || canChange) && candidate.problems.length === 0
+                    ? readWorkflowPlan(candidate.source)
+                    : null;
+                return (
+                  <li key={candidate.name} className="flex items-center">
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => open(candidate.name)}
+                    >
+                      <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-mono text-sm">
+                          {plan?.name ?? candidate.name}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {plan
+                            ? candidate.name
+                            : candidate.workflows.length === 0
+                              ? gt`Defines no workflows`
+                              : candidate.workflows
+                                  .map((tag) => tag.replace(/@\d+$/, ""))
+                                  .join(", ")}
+                        </span>
                       </span>
-                    </span>
-                    {candidate.problems.length > 0 ? (
-                      <span className="shrink-0 text-xs font-medium text-destructive-foreground">
-                        <T>Does not load</T>
-                      </span>
+                      {candidate.problems.length > 0 ? (
+                        <span className="shrink-0 text-xs font-medium text-destructive-foreground">
+                          <T>Does not load</T>
+                        </span>
+                      ) : null}
+                    </button>
+                    {plan ? (
+                      <div className="shrink-0 pe-3">
+                        <Button size="sm" variant="outline" onClick={() => onOpenPlan(plan)}>
+                          <T>Run or reuse</T>
+                        </Button>
+                      </div>
                     ) : null}
-                  </button>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

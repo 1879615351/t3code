@@ -373,6 +373,14 @@ export const WorkflowAnswerInput = Schema.Struct({
   reason: Schema.optional(Schema.String),
 });
 
+export const WorkflowRunStartInput = Schema.Struct({
+  workflow: Schema.NonEmptyString,
+  version: Schema.Int,
+  payload: Schema.Json,
+  idempotencyKey: Schema.NonEmptyString,
+});
+export const WorkflowRunStartResult = Schema.Struct({ runId: Schema.String });
+
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
 
 export const WorkflowRunCancelInput = Schema.Struct({

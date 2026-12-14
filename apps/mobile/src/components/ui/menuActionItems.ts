@@ -1,5 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import type { AppBarMenuItem } from "./AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "./AppBar.types";
 
 /** Adapts a `MenuAction` tree and its selection handler to `AppBar` menu items. */
 export function appBarMenuItemsFromActions(
@@ -73,4 +73,51 @@ export function findAppBarMenuItem(
     }
   }
   return undefined;
+}
+
+/** Reserve the navigation button and a readable two-line title in the actual detail pane. */
+export function threadToolbarSlots(width: number, buttonSize: number, fontScale: number) {
+  const titleWidth = 160 * Math.max(1, Math.min(fontScale, 1.6));
+  return Math.max(1, Math.floor((width - buttonSize - titleWidth - 20) / buttonSize));
+}
+
+export function fitAppBarTools(
+  actions: readonly AppBarAction[],
+  menus: readonly AppBarMenu[],
+  slots: number,
+  moreTitle: string,
+): { actions: readonly AppBarAction[]; menus: readonly AppBarMenu[] } {
+  if (actions.length + menus.length <= slots) return { actions, menus };
+
+  const direct = actions.filter((action) => !action.overflowOnly).slice(0, slots - 1);
+  const directMenus = menus.slice(0, Math.max(0, slots - 1 - direct.length));
+  const items: AppBarMenuItem[] = [];
+  for (const action of actions) {
+    if (direct.includes(action)) continue;
+    items.push({
+      id: "action:" + action.accessibilityLabel,
+      title: action.accessibilityLabel,
+      icon: typeof action.icon === "string" ? action.icon : action.icon.ios,
+      subtitle: action.subtitle,
+      disabled: action.disabled || action.loading,
+      selected: action.selected,
+      destructive: action.destructive,
+      onPress: action.onPress,
+    });
+  }
+  for (const menu of menus.slice(directMenus.length)) {
+    items.push({
+      id: "menu:" + menu.title,
+      title: menu.title,
+      icon: typeof menu.icon === "string" ? menu.icon : menu.icon.ios,
+      items: menu.items,
+    });
+  }
+  return {
+    actions: direct,
+    menus: [
+      ...directMenus,
+      { title: moreTitle, icon: "ellipsis", items, separateBackground: false },
+    ],
+  };
 }

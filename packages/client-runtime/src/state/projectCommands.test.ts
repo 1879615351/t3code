@@ -48,6 +48,8 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
     wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
     missing: false,
     contents: "old",
+    validators: [] as string[],
+    revision: undefined as string | undefined,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
@@ -59,9 +61,20 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       Option.some({
         client: {
           [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
-          [WS_METHODS.projectsReadFile]: () =>
+          [WS_METHODS.projectsReadFile]: (input: { ifNoneMatch?: string }) =>
             Effect.gen(function* () {
               const byteLength = file.byteLength;
+              readResponse.validators.push(input.ifNoneMatch ?? "");
+              if (readResponse.revision && input.ifNoneMatch === readResponse.revision)
+                return decodeReadFileResult({
+                  relativePath: "foo",
+                  contents: "",
+                  byteLength,
+                  truncated: false,
+                  revision: readResponse.revision,
+                  notModified: true,
+                });
+
               yield* readResponse.wait;
               return decodeReadFileResult(
                 readResponse.missing
@@ -76,6 +89,7 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
                       relativePath: "foo",
                       byteLength,
                       contents: readResponse.contents,
+                      ...(readResponse.revision ? { revision: readResponse.revision } : {}),
                       truncated: false,
                     },
               );
@@ -151,6 +165,7 @@ describe("readFile", () => {
   it.effect("reads the file afresh when it is reopened after another client changed it", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
+      h.readResponse.revision = "version-1";
       const query = h.commands.readFile({
         environmentId: ENVIRONMENT_ID,
         input: { cwd: "/repo", relativePath: "foo" },
@@ -170,7 +185,14 @@ describe("readFile", () => {
       closeFile();
       yield* afterScheduledTasks;
 
+      const reopen = h.registry.mount(query);
+      expect(yield* readContents).toBe("old");
+      expect(h.readResponse.validators.at(-1)).toBe("version-1");
+      reopen();
+      yield* afterScheduledTasks;
+
       // Saved on another device; this client did not write it.
+      h.readResponse.revision = "version-2";
       h.readResponse.contents = "saved elsewhere";
       h.registry.mount(query);
       expect(yield* readContents).toBe("saved elsewhere");

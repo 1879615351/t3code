@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { buildSshChildEnvironment, NonInteractive, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -37,7 +37,7 @@ export interface SshCommandResult {
 export interface RunSshCommandOptions extends SshAuthOptions {
   readonly preHostArgs?: ReadonlyArray<string>;
   readonly remoteCommandArgs?: ReadonlyArray<string>;
-  readonly stdin?: string | Uint8Array;
+  readonly stdin?: string | Uint8Array | ReturnType<FileSystem.FileSystem["stream"]>;
   readonly timeoutMs?: number;
   /** Keep the end of long failed-command stdout, where the final cause usually is. */
   readonly keepErrorOutputTail?: boolean;
@@ -117,13 +117,14 @@ export const buildSshHostSpecEffect = (
 
 export function baseSshArgs(
   target: DesktopSshEnvironmentTarget,
-  input?: { readonly batchMode?: "yes" | "no" },
+  input?: { readonly batchMode?: "yes" | "no"; readonly nonInteractive?: boolean },
 ): string[] {
   const identityFile = target.identityFile?.trim() ?? "";
   const proxyJump = target.proxyJump?.trim() ?? "";
   return [
     "-o",
     `BatchMode=${input?.batchMode ?? "no"}`,
+    ...(input?.nonInteractive ? ["-o", "StrictHostKeyChecking=yes"] : []),
     "-o",
     "ConnectTimeout=10",
     // T3 always supplies its own remote command or only forwards ports, so a host
@@ -246,8 +247,9 @@ export function sshTargetLogFields(target: DesktopSshEnvironmentTarget) {
 
 const STDIN_CHUNK_BYTES = 64 * 1024;
 
-function stdinStream(input: string | Uint8Array | undefined) {
+function stdinStream(input: RunSshCommandOptions["stdin"]) {
   if (input === undefined) return Stream.empty;
+  if (Stream.isStream(input)) return input;
   const bytes = typeof input === "string" ? encoder.encode(input) : input;
   if (bytes.byteLength <= STDIN_CHUNK_BYTES) return Stream.make(bytes);
   return Stream.fromIterable(
@@ -288,6 +290,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   const args = [
     ...baseSshArgs(target, {
       batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
+      nonInteractive: yield* NonInteractive,
     }),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",

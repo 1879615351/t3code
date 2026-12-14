@@ -83,9 +83,12 @@ export const GIT_INDEX_LOCKED_DETAIL =
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
 
+// Older Git treats "false" as a hook path and adds FSMN to a refreshed index.
+// An empty value disables both the path-based hook and the built-in monitor.
+export const DISABLE_GIT_FSMONITOR_ARGS = ["-c", "core.fsmonitor="] as const;
+
 export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
-  "-c",
-  "core.fsmonitor=false",
+  ...DISABLE_GIT_FSMONITOR_ARGS,
   "-c",
   "core.untrackedCache=false",
 ] as const;

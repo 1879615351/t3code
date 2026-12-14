@@ -68,6 +68,7 @@ import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEm
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
+  DISABLE_GIT_FSMONITOR_ARGS,
   gitConfigEnv,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
@@ -4030,8 +4031,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             cwd,
             [
               // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
-              "-c",
-              "core.fsmonitor=false",
+              ...DISABLE_GIT_FSMONITOR_ARGS,
               "-c",
               "core.untrackedCache=keep",
               // The real index keeps its shared index until the swap, which may not happen.
@@ -4267,6 +4267,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let aheadOfDefaultCount = 0;
     let hasWorkingTreeChanges = false;
     const changedFilesWithoutNumstat = new Set<string>();
+    const stagedRecords: string[] = [];
     const untrackedRoots: string[] = [];
 
     const statusRecords = statusStdout.split("\0");
@@ -4302,6 +4303,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (line.length > 0 && !line.startsWith("#")) {
         hasWorkingTreeChanges = true;
+        // Porcelain v2's XY starts at offset 2. X is the index change.
+        if (
+          (line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("u ")) &&
+          line[2] !== "."
+        ) {
+          stagedRecords.push(line);
+        }
         const pathValue = parsePorcelainPath(line);
         if (pathValue) {
           changedFilesWithoutNumstat.add(pathValue);
@@ -4396,10 +4404,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
+      headOid,
       upstreamRef,
       hasWorkingTreeChanges,
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
+        ...(stagedRecords.length
+          ? { indexDigest: (yield* sha256Hex(stagedRecords.join("\0"))).slice(0, 32) }
+          : {}),
         files,
         insertions,
         deletions,
@@ -4450,6 +4462,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,
         refName: details.branch,
+        headOid: details.headOid,
         hasWorkingTreeChanges: details.hasWorkingTreeChanges,
         workingTree: details.workingTree,
         hasUpstream: details.hasUpstream,
@@ -7874,14 +7887,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "History path must stay in the workspace.",
       );
     }
-    const head = yield* executeGit(
-      `${operation}.head`,
-      input.cwd,
-      ["rev-parse", "--verify", "--quiet", "HEAD"],
-      { allowNonZeroExit: true },
-    );
-    // An unborn branch has no history yet.
-    if (head.exitCode !== 0 && input.ref === undefined) return { commits: [], nextCursor: null };
+    if (input.ref === undefined) {
+      const head = yield* executeGit(
+        `${operation}.head`,
+        input.cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        { allowNonZeroExit: true },
+      );
+      // An unborn branch has no history yet.
+      if (head.exitCode !== 0) return { commits: [], nextCursor: null };
+    }
     const limit = input.limit ?? REVIEW_HISTORY_DEFAULT_LIMIT;
     const cursor = input.cursor ?? 0;
     const includeBody = input.includeBody === true;
@@ -9712,7 +9727,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Git requires a configured fetch mapping even when the tracking ref already exists. The
       // mapping is a glob because an exact source fails every later fetch once the branch is deleted.
       if (
-        /^fatal: cannot set up tracking information; starting point '.+' is not a branch$/m.test(
+        /^fatal: cannot set ?up tracking information; starting point '.+' is not a branch\.?$/im.test(
           result.stderr,
         )
       ) {
@@ -9945,21 +9960,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             )
           : null;
 
-      const localTrackedBranchCandidate =
-        remoteExists && !localInputExists && !localTrackingBranch
-          ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
-              timeoutMs: 5_000,
-              allowNonZeroExit: true,
-            }).pipe(
-              Effect.map((result) => {
-                const remoteNames = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
-                return (
-                  parseRemoteRefWithRemoteNames(input.refName, remoteNames)?.branchName ??
-                  deriveLocalBranchNameFromRemoteRef(input.refName)
-                );
-              }),
-            )
-          : null;
+      const needsTracking = remoteExists && !localInputExists && !localTrackingBranch;
+      const remoteRef = needsTracking
+        ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
+            timeoutMs: 5_000,
+            allowNonZeroExit: true,
+          }).pipe(
+            Effect.map((result) => {
+              const remoteNames = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
+              return parseRemoteRefWithRemoteNames(input.refName, remoteNames);
+            }),
+          )
+        : null;
+      const localTrackedBranchCandidate = needsTracking
+        ? (remoteRef?.branchName ?? deriveLocalBranchNameFromRemoteRef(input.refName))
+        : null;
       const localTrackedBranchTargetExists =
         localTrackedBranchCandidate !== null
           ? yield* executeGit(
@@ -10009,13 +10024,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { fallbackErrorDetail: "git branch create failed" },
         );
         // An untracked branch of this name would make every later switch to the remote detach.
-        yield* executeGitWithStableDiagnostics(
-          "GitVcsDriver.switchRef.trackRemote",
-          input.cwd,
-          ["branch", `--set-upstream-to=${startRef}`, "--", newTrackingBranch],
-          { writesSharedConfig: true },
-        ).pipe(
-          retryWhileConfigLocked,
+        const trackRemote = remoteRef
+          ? setBranchUpstream({
+              cwd: input.cwd,
+              branch: newTrackingBranch,
+              remoteName: remoteRef.remoteName,
+              remoteBranch: remoteRef.branchName,
+            })
+          : executeGitWithStableDiagnostics(
+              "GitVcsDriver.switchRef.trackRemote",
+              input.cwd,
+              ["branch", `--set-upstream-to=${startRef}`, "--", newTrackingBranch],
+              { writesSharedConfig: true },
+            ).pipe(retryWhileConfigLocked, Effect.asVoid);
+        yield* trackRemote.pipe(
           Effect.tapError(() =>
             executeGit(
               "GitVcsDriver.switchRef.removeUntrackedBranch",

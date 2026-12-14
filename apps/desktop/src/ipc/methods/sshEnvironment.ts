@@ -15,6 +15,8 @@ import {
   DesktopSshEnvironmentEnsureResultSchema,
   DesktopSshEnvironmentTargetSchema,
   DesktopSshHttpBaseUrlInputSchema,
+  DesktopSshLspInputSchema,
+  DesktopSshLspResultSchema,
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
   DesktopSshPortForwardSchema,
@@ -167,6 +169,16 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
         }),
       ),
     );
+  }),
+});
+
+export const ensureSshLsp = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ENSURE_SSH_LSP_CHANNEL,
+  payload: DesktopSshLspInputSchema,
+  result: DesktopSshLspResultSchema,
+  handler: Effect.fn("desktop.ipc.sshEnvironment.ensureLsp")(function* (input) {
+    const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+    return yield* sshEnvironment.ensureLsp(input);
   }),
 });
 

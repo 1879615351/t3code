@@ -61,7 +61,7 @@ vi.mock(import("../state/queries"), async (original) => ({
 import "~/index.css";
 import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
+import { RepositoryBranchPicker } from "./RepositoryBranchPicker";
 
 function setup() {
   mocks.resolvedQueries = new Set([""]);
@@ -69,18 +69,17 @@ function setup() {
   appAtomRegistry.set(statusAtom, AsyncResult.initial(true));
 }
 
-describe("WorktreeBaseBranchPicker", () => {
+describe("RepositoryBranchPicker", () => {
   it("does not offer a non-matching retained ref while a search is pending", async () => {
     setup();
     const onValueChange = vi.fn();
     const picker = () => (
-      <WorktreeBaseBranchPicker
+      <RepositoryBranchPicker
         environmentId={EnvironmentId.make("primary")}
         cwd="/repo"
         value=""
         onValueChange={onValueChange}
-        startFromOrigin={false}
-        onStartFromOriginChange={() => {}}
+        originControl={{ checked: false, onCheckedChange: () => {} }}
       />
     );
     await using screen = await render(picker());

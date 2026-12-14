@@ -96,7 +96,7 @@ export function IdeSnippetsPopover(props: {
   const handleRun = async (snippet: CommandSnippet) => {
     if (runningId !== null) return;
     setRunningId(snippet.id);
-    try {
+    const perform = async () => {
       const res = await runServerSnippet(props.environmentId, props.cwd, snippet.command);
       if (!res) {
         toastManager.add({ type: "error", title: gt`Failed to run snippet` });
@@ -108,9 +108,8 @@ export function IdeSnippetsPopover(props: {
         exitCode: res.exitCode,
         text: combined || gt`(no output)`,
       });
-    } finally {
-      setRunningId(null);
-    }
+    };
+    await perform().finally(() => setRunningId(null));
   };
 
   const handleAdd = () => {

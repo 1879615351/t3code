@@ -4818,6 +4818,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
 const workflowTags = [
   WS_METHODS.workflowsGet,
   WS_METHODS.workflowsAnswer,
+  WS_METHODS.workflowsStart,
   WS_METHODS.workflowsResume,
   WS_METHODS.workflowsCancel,
 ] as const;
@@ -4897,6 +4898,11 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
           : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
+      start: (workflow, payload, options) =>
+        Effect.sync(() => {
+          calls.push({ workflow, payload, options });
+          return { runId: workflowRun.runId };
+        }),
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),
@@ -5034,14 +5040,36 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
       client[WS_METHODS.workflowsAnswer]({ runId: "run-1", name: "approve", choice: "yes" }).pipe(
         Effect.flip,
       ),
+      client[WS_METHODS.workflowsStart]({
+        workflow: "release",
+        version: 1,
+        payload: {},
+        idempotencyKey: "first",
+      }).pipe(Effect.flip),
       client[WS_METHODS.workflowsResume]({ runId: "run-1" }).pipe(Effect.flip),
       client[WS_METHODS.workflowsCancel]({ runId: "run-1" }).pipe(Effect.flip),
     ]);
     assert.deepEqual(
       refused.map((error) => error._tag),
-      Array.from({ length: 3 }, () => "EnvironmentAuthorizationError"),
+      Array.from({ length: 4 }, () => "EnvironmentAuthorizationError"),
     );
     assert.deepEqual(calls, []);
+
+    const operator = yield* makeWorkflowClient([AuthOrchestrationOperateScope], calls);
+    const input = {
+      workflow: "release",
+      version: 1,
+      payload: { name: "1.2" },
+      idempotencyKey: "first",
+    };
+    assert.deepEqual(yield* operator[WS_METHODS.workflowsStart](input), { runId: "run-1" });
+    assert.deepEqual(calls, [
+      {
+        workflow: "release",
+        payload: input.payload,
+        options: { version: 1, idempotencyKey: "first" },
+      },
+    ]);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 

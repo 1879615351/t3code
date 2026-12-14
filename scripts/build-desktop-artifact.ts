@@ -987,12 +987,41 @@ export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
   "!**/node_modules/@cursor/sdk-*/**/*",
-  "!apps/desktop/prod-resources/cursor-sdk",
-  "!apps/desktop/prod-resources/cursor-sdk/**/*",
+  // T3 loads @cursor/sdk exclusively via CommonJS createRequire (dist/cjs); drop Bun/ESM duplicates.
+  "!**/node_modules/@cursor/sdk/dist/bundled",
+  "!**/node_modules/@cursor/sdk/dist/bundled/**/*",
+  "!**/node_modules/@cursor/sdk/dist/esm",
+  "!**/node_modules/@cursor/sdk/dist/esm/**/*",
   // The installed Claude CLI is supplied explicitly; exclude optional bundled executables, retaining SDK JavaScript.
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
+  // stageKeyringNativeBinaries places the target binary beside @napi-rs/keyring/index.js; omit the duplicate platform package binary.
+  "!**/node_modules/@napi-rs/keyring-*/**/*.node",
+  // Build-time pnpm patches, TypeScript sources/declarations, source maps, and package docs/tests are unused at runtime.
+  "!patches",
+  "!patches/**/*",
   "!**/*.map",
+  "!**/*.d.ts",
+  "!**/*.d.mts",
   "!**/*.d.cts",
+  "!**/node_modules/zod/src",
+  "!**/node_modules/zod/src/**/*",
+  "!**/node_modules/undici/docs",
+  "!**/node_modules/undici/docs/**/*",
+  "!**/node_modules/**/__tests__/**/*",
+  "!**/node_modules/**/README*",
+  "!**/node_modules/**/CHANGELOG*",
+  "!apps/desktop/prod-resources/cursor-sdk",
+  "!apps/desktop/prod-resources/cursor-sdk/**/*",
+  "!apps/desktop/prod-resources/resource-monitor",
+  "!apps/desktop/prod-resources/resource-monitor/**/*",
+  "!apps/desktop/prod-resources/kde-capture",
+  "!apps/desktop/prod-resources/kde-capture/**/*",
+  "!apps/desktop/prod-resources/hyprland-capture",
+  "!apps/desktop/prod-resources/hyprland-capture/**/*",
+  "!apps/desktop/prod-resources/dmg",
+  "!apps/desktop/prod-resources/dmg/**/*",
+  "!apps/desktop/prod-resources/icons",
+  "!apps/desktop/prod-resources/icons/**/*",
   "!apps/desktop/resources/browser-secret",
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
@@ -1012,11 +1041,15 @@ export const DESKTOP_FILE_EXCLUSIONS = [
 export const MAC_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
   "!**/node_modules/node-pty/third_party/conpty/**/*",
+  "!apps/desktop/prod-resources/icon.ico",
 ] as const;
-// Linux builds node-pty from source; its prebuilds target other platforms.
+// Linux builds node-pty from source and runs glibc Electron; its other prebuilds and musl addons are unused.
 export const LINUX_FILE_EXCLUSIONS = [
   ...MAC_FILE_EXCLUSIONS,
   "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
+  "!**/node_modules/@koromix/koffi-linux-*/musl_*/**/*",
+  "!**/node_modules/@yuuang/ffi-rs-linux-*-musl/**/*",
+  "!apps/desktop/prod-resources/icon.icns",
 ] as const;
 
 // Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal
@@ -1043,13 +1076,27 @@ export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
 ] as const;
 // Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
+  "patches",
+  "patches/**",
   "**/node_modules/@cursor/sdk-*",
   "**/node_modules/@cursor/sdk-*/**",
+  "**/node_modules/@cursor/sdk/dist/bundled",
+  "**/node_modules/@cursor/sdk/dist/bundled/**",
+  "**/node_modules/@cursor/sdk/dist/esm",
+  "**/node_modules/@cursor/sdk/dist/esm/**",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+  "**/node_modules/zod/src",
+  "**/node_modules/zod/src/**",
+  "**/node_modules/undici/docs",
+  "**/node_modules/undici/docs/**",
+  "**/node_modules/**/__tests__/**",
   "**/node_modules/.bin",
   "**/node_modules/.bin/**",
   "**/*.map",
+  "**/*.d.ts",
+  "**/*.d.mts",
+  "**/*.d.cts",
 ] as const;
 
 export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
@@ -1134,6 +1181,14 @@ export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
 ] as const;
 export const SERVER_ARCHIVES_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/server-archives", to: "server-archives" },
+] as const;
+// Windows with a bundled WSL runtime reuses wsl-runtime.tar.gz for Linux x64 SSH uploads; only carry LSP archives here.
+export const WINDOWS_WSL_SERVER_ARCHIVES_EXTRA_RESOURCES = [
+  {
+    from: "apps/desktop/prod-resources/server-archives",
+    to: "server-archives",
+    filter: ["**/*", "!t3-[0-9]*-linux-x64.tar.*", "!t3-[0-9]*-linux-x64.tar.*.sha256"],
+  },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2839,6 +2894,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
+    compression: "maximum",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2877,7 +2933,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
-      ...(serverArchivesBundled ? SERVER_ARCHIVES_EXTRA_RESOURCES : []),
+      ...(serverArchivesBundled
+        ? platform === "win" && wslRuntimeBundled
+          ? WINDOWS_WSL_SERVER_ARCHIVES_EXTRA_RESOURCES
+          : SERVER_ARCHIVES_EXTRA_RESOURCES
+        : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
@@ -2959,6 +3019,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
+      // LZFSE (ULFO) produces smaller DMGs and mounts faster than legacy zlib (UDZO) on macOS 10.11+.
+      format: "ULFO",
       // Finder caches DMG backgrounds by volume name; give each installer its own.
       title: `${resolveDesktopProductName(version)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,

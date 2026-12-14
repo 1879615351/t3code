@@ -554,6 +554,70 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }
   });
 
+  it.effect(
+    "excludes patches, duplicate Cursor SDK builds, TypeScript sources, and configures maximum compression",
+    () =>
+      Effect.gen(function* () {
+        const excludedPaths = [
+          "patches/@cursor__sdk@1.5.5.patch",
+          "node_modules/@cursor/sdk/dist/bundled/index.js",
+          "node_modules/@cursor/sdk/dist/esm/index.js",
+          "node_modules/zod/src/index.ts",
+          "node_modules/@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node",
+          "apps/desktop/prod-resources/kde-capture/t3-kde-snap-shot",
+          "apps/desktop/prod-resources/resource-monitor/t3-resource-monitor",
+        ];
+        for (const file of excludedPaths) {
+          assert.isTrue(
+            DESKTOP_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(file, glob.slice(1))),
+            `expected DESKTOP_FILE_EXCLUSIONS to drop ${file}`,
+          );
+        }
+        // Keep runtime icon assets and CommonJS @cursor/sdk entry points.
+        for (const kept of [
+          "apps/desktop/prod-resources/icon.png",
+          "node_modules/@cursor/sdk/dist/cjs/index.js",
+          "node_modules/@napi-rs/keyring/keyring.linux-x64-gnu.node",
+        ]) {
+          assert.isFalse(
+            DESKTOP_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(kept, glob.slice(1))),
+            `expected DESKTOP_FILE_EXCLUSIONS to keep ${kept}`,
+          );
+        }
+        const macConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.15",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(macConfig.compression, "maximum");
+        assert.equal((macConfig.dmg as { format?: string }).format, "ULFO");
+
+        const winConfig = yield* createBuildConfig(
+          "win",
+          "nsis",
+          "0.1.15",
+          false,
+          false,
+          undefined,
+          undefined,
+          true,
+          "x64",
+          true,
+        );
+        const resources = winConfig.extraResources as ReadonlyArray<{
+          readonly to: string;
+          readonly filter?: ReadonlyArray<string>;
+        }>;
+        const serverArchivesEntry = resources.find((entry) => entry.to === "server-archives");
+        assert.isDefined(serverArchivesEntry?.filter);
+        assert.include(serverArchivesEntry?.filter ?? [], "!t3-[0-9]*-linux-x64.tar.*");
+      }),
+  );
+
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
       Effect.gen(function* () {

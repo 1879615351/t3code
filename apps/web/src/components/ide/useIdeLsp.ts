@@ -31,10 +31,12 @@ import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runt
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
+import { useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { lspEnvironment } from "~/state/lsp";
+import { usePreparedConnection } from "~/state/session";
 
 import { type IdeLanguageId, ideLanguageForPath } from "./editor/languages";
 
@@ -80,6 +82,11 @@ export interface IdeWorkspaceLspState {
   ) => Promise<LspServerStatus | null>;
 }
 
+interface SshLspCheck {
+  readonly scope: string;
+  readonly pending: Promise<LspServerStatus | null> | null;
+}
+
 export function useIdeWorkspaceLsp(
   environmentId: EnvironmentId,
   cwd: string,
@@ -92,6 +99,13 @@ export function useIdeWorkspaceLsp(
     lspEnvironment.listEnvironments({ environmentId, input: { cwd } }),
   );
   const streamResult = useAtomValue(lspEnvironment.events({ environmentId, input: { cwd } }));
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const sshUrl = prepared?.target._tag === "SshConnectionTarget" ? prepared.httpBaseUrl : null;
+  const ensureSshLsp =
+    sshUrl && typeof window !== "undefined" ? window.desktopBridge?.ensureSshLsp : undefined;
+  const scope = JSON.stringify([environmentId, cwd, sshUrl]);
+  const checked = useRef<Partial<Record<LspServerKey, SshLspCheck>>>({});
+  const [deploying, setDeploying] = useState<Partial<Record<LspServerKey, string>>>({});
 
   const initialStatuses = selectEnvironmentQueryData(statusResult)?.statuses ?? [];
   const initialDiagnostics = selectEnvironmentQueryData(diagnosticsResult)?.entries ?? [];
@@ -105,6 +119,12 @@ export function useIdeWorkspaceLsp(
   if (streamSnapshot) {
     for (const [key, status] of Object.entries(streamSnapshot.statusesByServer)) {
       if (status) statusesByServer[key as LspServerKey] = status;
+    }
+  }
+  for (const serverKey of ["clangd", "basedpyright"] as const) {
+    const status = statusesByServer[serverKey];
+    if (deploying[serverKey] === scope && status?.phase === "needs_install") {
+      statusesByServer[serverKey] = { ...status, phase: "installing" };
     }
   }
 
@@ -133,46 +153,91 @@ export function useIdeWorkspaceLsp(
     }
   }
 
-  const ensureServer = useStableCallback(async (languageId: LspLanguageId) => {
+  const probe = async (languageId: LspLanguageId) => {
     const result = await runAtomCommand(appAtomRegistry, lspEnvironment.ensureServer, {
       environmentId,
       input: { cwd, languageId },
     });
     return result._tag === "Success" ? result.value : null;
+  };
+
+  const restart = async (
+    serverKey: LspServerKey,
+    overrides?: {
+      readonly pythonInterpreter?: string | undefined;
+      readonly compileCommandsDir?: string | undefined;
+    },
+  ) => {
+    const result = await runAtomCommand(appAtomRegistry, lspEnvironment.restartServer, {
+      environmentId,
+      input: {
+        cwd,
+        serverKey,
+        ...(overrides?.pythonInterpreter ? { pythonInterpreter: overrides.pythonInterpreter } : {}),
+        ...(overrides?.compileCommandsDir
+          ? { compileCommandsDir: overrides.compileCommandsDir }
+          : {}),
+      },
+    });
+    return result._tag === "Success" ? result.value : null;
+  };
+  const restartServer = useStableCallback(restart);
+
+  const deploy = async (serverKey: LspServerKey) => {
+    if (!sshUrl || !ensureSshLsp) return "unavailable";
+    setDeploying((state) => ({ ...state, [serverKey]: scope }));
+    const result = await ensureSshLsp({ httpBaseUrl: sshUrl, serverKey }).catch(
+      () => "unavailable",
+    );
+    setDeploying((state) =>
+      state[serverKey] === scope ? { ...state, [serverKey]: undefined } : state,
+    );
+    return result;
+  };
+
+  const ensureRemote = async (languageId: LspLanguageId, serverKey: LspServerKey) => {
+    const status = await probe(languageId);
+    if (status?.phase === "needs_install") {
+      return (await deploy(serverKey)) === "unavailable" ? status : probe(languageId);
+    }
+    if (
+      status?.phase === "ready" &&
+      status.binaryPath?.includes(`/.t3/runtime/bundled-lsp/${serverKey}/`) &&
+      (await deploy(serverKey)) === "uploaded"
+    ) {
+      return restart(serverKey);
+    }
+    return status;
+  };
+
+  const ensureServer = useStableCallback(async (languageId: LspLanguageId) => {
+    if (!ensureSshLsp) return probe(languageId);
+    const serverKey = lspServerKeyForLanguage(languageId);
+    const current = statusesByServer[serverKey];
+    // Tabs request an ensure again on every status event. Share one request for
+    // C++ and CUDA and allow a new one after the server shuts down from idleness.
+    const previous = checked.current[serverKey];
+    if (previous?.scope === scope) {
+      if (previous.pending) return previous.pending;
+      if (current?.phase !== "idle") return current ?? null;
+    }
+    const pending = ensureRemote(languageId, serverKey);
+    checked.current[serverKey] = { scope, pending };
+    const status = await pending;
+    if (checked.current[serverKey]?.pending === pending) {
+      checked.current[serverKey] = { scope, pending: null };
+    }
+    return status;
   });
 
   const installServer = useStableCallback(async (serverKey: LspServerKey) => {
+    if (ensureSshLsp) await deploy(serverKey);
     const result = await runAtomCommand(appAtomRegistry, lspEnvironment.installServer, {
       environmentId,
       input: { cwd, serverKey },
     });
     return result._tag === "Success" ? result.value : null;
   });
-
-  const restartServer = useStableCallback(
-    async (
-      serverKey: LspServerKey,
-      overrides?: {
-        readonly pythonInterpreter?: string | undefined;
-        readonly compileCommandsDir?: string | undefined;
-      },
-    ) => {
-      const result = await runAtomCommand(appAtomRegistry, lspEnvironment.restartServer, {
-        environmentId,
-        input: {
-          cwd,
-          serverKey,
-          ...(overrides?.pythonInterpreter
-            ? { pythonInterpreter: overrides.pythonInterpreter }
-            : {}),
-          ...(overrides?.compileCommandsDir
-            ? { compileCommandsDir: overrides.compileCommandsDir }
-            : {}),
-        },
-      });
-      return result._tag === "Success" ? result.value : null;
-    },
-  );
 
   return {
     statusesByServer,

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -511,6 +512,21 @@ export const make = Effect.gen(function* () {
           }
           const fileBytes = buffer.subarray(0, offset);
           const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const revision =
+            input.ifNoneMatch !== undefined && !truncated
+              ? NodeCrypto.createHash("sha256").update(fileBytes).digest("hex")
+              : undefined;
+          if (revision !== undefined && revision === input.ifNoneMatch) {
+            return {
+              relativePath: target.relativePath,
+              contents: "",
+              byteLength: offset,
+              truncated: false,
+              revision,
+              notModified: true as const,
+              ...(target.outsideRoot ? { readOnly: true } : {}),
+            };
+          }
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -529,6 +545,7 @@ export const make = Effect.gen(function* () {
             relativePath: target.relativePath,
             contents,
             byteLength: truncated ? stat.size : offset,
+            ...(revision === undefined ? {} : { revision }),
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
@@ -653,6 +670,52 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
+    if (input.expectedRevision !== undefined) {
+      // Compare and edit through the same descriptor. A stale review must never create a
+      // deleted file, follow a newly inserted link or truncate a newer editor save.
+      yield* Effect.tryPromise({
+        try: async () => {
+          const file = await NodeFSP.open(
+            realTargetPath,
+            NodeFS.constants.O_RDWR |
+              (NodeFS.constants.O_NOFOLLOW ?? 0) |
+              (NodeFS.constants.O_NONBLOCK ?? 0),
+          );
+          try {
+            const stat = await file.stat();
+            if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES)
+              throw new Error("The reviewed file is no longer a complete text file.");
+            const previous = await file.readFile();
+            if (
+              NodeCrypto.createHash("sha256").update(previous).digest("hex") !==
+              input.expectedRevision
+            )
+              throw new Error("The reviewed file changed on disk.");
+            const bytes = Buffer.from(contents);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const result = await file.write(bytes, offset, bytes.length - offset, offset);
+              if (!result.bytesWritten)
+                throw new Error("Unable to finish writing the reviewed file.");
+              offset += result.bytesWritten;
+            }
+            await file.truncate(bytes.length);
+          } finally {
+            await file.close();
+          }
+        },
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+            operationPath: realTargetPath,
+            operation: "write-file",
+            cause,
+          }),
+      });
+      return { relativePath: target.relativePath };
+    }
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>

@@ -480,12 +480,16 @@ export const ProjectReadFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   // Workspace-relative or absolute host path; only workspace-relative paths are writable.
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+  // An empty validator opts into conditional reads. A matching digest saves the body.
+  ifNoneMatch: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
 export const ProjectReadFileResult = Schema.Struct({
+  revision: Schema.optional(Schema.String),
+  notModified: Schema.optional(Schema.Literal(true)),
   relativePath: Schema.NonEmptyString,
   contents: Schema.String,
   byteLength: NonNegativeInt,
@@ -555,6 +559,8 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
 }
 
 export const ProjectWriteFileInput = Schema.Struct({
+  // Guard changes computed from a previously read, complete file.
+  expectedRevision: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,

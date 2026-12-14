@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as Cache from "effect/Cache";
 import * as NodeOS from "node:os";
 
 import {
@@ -1209,7 +1210,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const getGpuStats: LspManager["Service"]["getGpuStats"] = Effect.gen(function* () {
+  const getGpuStats: LspManager["Service"]["getGpuStats"] = yield* Effect.gen(function* () {
     const queryArgs = [
       "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
       "--format=csv,noheader,nounits",
@@ -1267,12 +1268,11 @@ const make = Effect.gen(function* () {
       });
     }
     return { available: gpus.length > 0, gpus };
-  });
+  }).pipe(Effect.cachedWithTTL(Duration.seconds(2)));
 
-  const getSystemStats: LspManager["Service"]["getSystemStats"] = Effect.fn(
-    "LspManager.getSystemStats",
-  )(function* (input) {
-    const cpuCores = Math.max(1, NodeOS.cpus().length);
+  // Share simultaneous requests from multiple windows. Disk usage is specific to the workspace.
+  const cpuCores = Math.max(1, NodeOS.cpus().length);
+  const readSystemStats = Effect.fn("LspManager.getSystemStats")(function* (targetPath: string) {
     const loadAvg1m = NodeOS.loadavg()[0] ?? 0;
     const cpuPercent = Math.min(100, Math.max(0, Math.round((loadAvg1m / cpuCores) * 100)));
     const totalBytes = NodeOS.totalmem();
@@ -1292,7 +1292,6 @@ const make = Effect.gen(function* () {
       0,
       Math.round((totalBytes - Math.min(totalBytes, availableBytes)) / (1024 * 1024)),
     );
-    const targetPath = input.cwd?.trim() || "/";
     const dfOut = yield* spawner.string(ChildProcess.make("df", ["-kP", targetPath])).pipe(
       Effect.timeoutOption(Duration.seconds(2)),
       Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
@@ -1330,6 +1329,14 @@ const make = Effect.gen(function* () {
       ...(disk ? { disk } : {}),
     };
   });
+
+  const systemStats = yield* Cache.make({
+    capacity: 32,
+    lookup: readSystemStats,
+    timeToLive: Duration.seconds(2),
+  });
+  const getSystemStats: LspManager["Service"]["getSystemStats"] = (input) =>
+    Cache.get(systemStats, input.cwd?.trim() || "/");
 
   const listProcesses: LspManager["Service"]["listProcesses"] = Effect.gen(function* () {
     const [psOut, gpuOut] = yield* Effect.all([

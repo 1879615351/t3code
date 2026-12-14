@@ -10,6 +10,11 @@ import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+import { useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { fitAppBarTools, threadToolbarSlots } from "../../components/ui/menuActionItems";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -41,8 +46,18 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const { toggleAuxiliaryPane, nativeInspectorWidth } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { buttonSize } = useAndroidControlSizing();
+  const settledWidth = useWorkspaceSettledContentWidth();
+  const detailWidth =
+    settledWidth ??
+    Math.min(width, panes.contentPaneWidth) -
+      (panes.auxiliaryPaneVisible ? nativeInspectorWidth : 0) -
+      insets.left -
+      insets.right;
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
@@ -93,6 +108,13 @@ export function ThreadHeader(props: {
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
+  const tools = fitAppBarTools(
+    actions,
+    menus,
+    threadToolbarSlots(detailWidth, buttonSize, fontScale),
+    gt`More actions`,
+  );
+
   return (
     <AppBar
       title={props.title}
@@ -108,8 +130,8 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={tools.actions}
+      menus={tools.menus}
       hideBottomBorder
     />
   );

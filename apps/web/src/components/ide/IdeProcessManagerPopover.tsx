@@ -1,7 +1,8 @@
 import type { EnvironmentId, HostProcessEntry } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ListIcon, RefreshCwIcon, SkullIcon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useVisiblePoll } from "./useVisiblePoll";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -24,27 +25,16 @@ export function IdeProcessManagerPopover(props: { readonly environmentId: Enviro
     try {
       const res = await runServerListProcesses(props.environmentId);
       if (res) setProcesses(res.processes);
-    } finally {
-      setLoading(false);
+    } catch {
+      setProcesses([]);
     }
+    setLoading(false);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads host process list while popover is open and refreshes every 4 seconds
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    const poll = () => {
-      void runServerListProcesses(props.environmentId).then((res) => {
-        if (!cancelled && res) setProcesses(res.processes);
-      });
-    };
-    poll();
-    const timer = window.setInterval(poll, 4_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [props.environmentId, open]);
+  useVisiblePoll(open ? props.environmentId : null, 4_000, async (signal) => {
+    const res = await runServerListProcesses(props.environmentId);
+    if (!signal.aborted && res) setProcesses(res.processes);
+  });
 
   const trimmedFilter = filter.trim().toLowerCase();
   const visible = processes.filter((proc) => {

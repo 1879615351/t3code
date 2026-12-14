@@ -385,6 +385,18 @@ export function taskToDraft(task: ScheduledTask): DraftState {
   };
 }
 
+export type ScheduledTaskTemplate = Pick<
+  DraftState,
+  "title" | "prompt" | "scheduleMode" | "intervalMinutes" | "timeOfDay" | "weekdays"
+>;
+
+// A template never carries a task's identity, destination, permissions or webhook credentials.
+export function recurringTaskTemplate(task: ScheduledTask): ScheduledTaskTemplate | null {
+  if (task.schedule.type !== "fixed_time" && task.schedule.type !== "interval") return null;
+  const { title, prompt, scheduleMode, intervalMinutes, timeOfDay, weekdays } = taskToDraft(task);
+  return { title, prompt, scheduleMode, intervalMinutes, timeOfDay, weekdays };
+}
+
 export function moveDraftToThread(
   draft: DraftState,
   thread: { readonly id: ThreadId; readonly projectId: ProjectId },

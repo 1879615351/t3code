@@ -64,7 +64,11 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code installs its runtime under `~/.t3/runtime` on a supported remote host, starts or reuses a server, and manages port forwarding automatically.
+
+When using local archive upload, the first connection transfers the server runtime. Opening C, C++ or CUDA files can request clangd. Opening a Python file can request basedpyright. The IDE checks for an installed language server first. If a matching bundle is unavailable, the editor still offers manual installation.
+
+The IDE status bar shows the remote connection state and round-trip time. Enabled SSH environments can reconnect in the background using saved credentials for the same host. If sign-in is required, select **Retry**. Quitting the client closes local forwarding and leaves the managed remote server running so work can continue. Disabling or removing the environment explicitly can stop that server. A host restart, session cleanup or server replacement can still interrupt work.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.

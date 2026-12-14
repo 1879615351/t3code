@@ -71,6 +71,7 @@ export const DISCOVER_SSH_HOSTS_CHANNEL = "desktop:discover-ssh-hosts";
 export const RESOLVE_SSH_HOST_CHANNEL = "desktop:resolve-ssh-host";
 export const RELEASE_SSH_TUNNEL_CLAIM_CHANNEL = "desktop:release-ssh-tunnel-claim";
 export const ENSURE_SSH_ENVIRONMENT_CHANNEL = "desktop:ensure-ssh-environment";
+export const ENSURE_SSH_LSP_CHANNEL = "desktop:ensure-ssh-lsp";
 export const LIST_SSH_PORT_FORWARDS_CHANNEL = "desktop:list-ssh-port-forwards";
 export const ADD_SSH_PORT_FORWARD_CHANNEL = "desktop:add-ssh-port-forward";
 export const REMOVE_SSH_PORT_FORWARD_CHANNEL = "desktop:remove-ssh-port-forward";

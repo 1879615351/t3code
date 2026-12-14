@@ -20,8 +20,30 @@ const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-str
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
+// Defer evaluating imported JS modules until first use to cut Hermes cold-start time and memory.
+const previousGetTransformOptions = config.transformer?.getTransformOptions;
+config.transformer = {
+  ...config.transformer,
+  unstable_memoizeInlineRequires: true,
+  getTransformOptions: async (entryPoints, options, getDependenciesOf) => {
+    const base = previousGetTransformOptions
+      ? await previousGetTransformOptions(entryPoints, options, getDependenciesOf)
+      : {};
+    return {
+      ...base,
+      transform: {
+        ...base?.transform,
+        inlineRequires: true,
+      },
+    };
+  },
+};
 config.resolver = {
   ...config.resolver,
+  // inlineRequires rewrites static imports to require(); include "import" so ESM-only workspace exports resolve cleanly.
+  unstable_conditionNames: [
+    ...new Set([...(config.resolver?.unstable_conditionNames ?? []), "require", "import"]),
+  ],
   blockList: [
     ...(Array.isArray(config.resolver?.blockList)
       ? config.resolver.blockList

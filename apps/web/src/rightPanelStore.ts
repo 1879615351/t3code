@@ -169,6 +169,8 @@ const isPullRequestsPanelKey = (threadKey: string) =>
   threadKey.endsWith(":workflows-panel");
 
 export interface ThreadRightPanelState {
+  /** The IDE can show a conversation and a tool at once. Only a tab id is retained here. */
+  ideChatId?: string;
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
@@ -214,6 +216,7 @@ interface RightPanelStoreState {
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  selectIdeParent: (ref: ScopedThreadRef) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
@@ -539,6 +542,30 @@ const updateThreadStateMap = (
     return rest;
   }
   if (next === current) return byThreadKey;
+  // A tool may take the store's active slot without displacing the IDE's chat. Never
+  // recreate a closed surface, even when the same thread appears in history later.
+  const previousChat =
+    current.isOpen && current.activeSurfaceId !== next.activeSurfaceId
+      ? current.surfaces.find(
+          (s) =>
+            s.id === current.activeSurfaceId && (s.kind === "thread" || s.kind === "linked-thread"),
+        )
+      : undefined;
+  const remembered = previousChat?.id ?? next.ideChatId;
+  if (
+    remembered &&
+    next.isOpen &&
+    next.surfaces.some((s) => s.id === remembered) &&
+    !next.surfaces.some(
+      (s) => s.id === next.activeSurfaceId && (s.kind === "thread" || s.kind === "linked-thread"),
+    )
+  ) {
+    return { ...byThreadKey, [threadKey]: { ...next, ideChatId: remembered } };
+  }
+  if (next.ideChatId !== undefined) {
+    const { ideChatId: _removed, ...rest } = next;
+    return { ...byThreadKey, [threadKey]: rest };
+  }
   return { ...byThreadKey, [threadKey]: next };
 };
 
@@ -928,6 +955,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   isOpen,
                   surfaces,
                   activeSurfaceId,
+                  ...(typeof validThreadState?.ideChatId === "string" &&
+                  surfaces.some(
+                    (t) =>
+                      t.id === validThreadState.ideChatId &&
+                      (t.kind === "thread" || t.kind === "linked-thread"),
+                  )
+                    ? { ideChatId: validThreadState.ideChatId }
+                    : {}),
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
@@ -1111,6 +1146,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               },
               existing ?? surface,
             );
+          }),
+        ),
+      selectIdeParent: (ref) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            const { ideChatId, ...remaining } = current;
+            if (
+              current.isOpen &&
+              current.surfaces.some(
+                (s) =>
+                  s.id === current.activeSurfaceId &&
+                  (s.kind === "thread" || s.kind === "linked-thread"),
+              )
+            ) {
+              return { ...remaining, isOpen: false };
+            }
+            return ideChatId ? remaining : current;
           }),
         ),
       openThread: (ref, threadId) =>

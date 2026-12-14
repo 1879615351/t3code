@@ -2338,6 +2338,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["push", "origin", "HEAD:refs/heads/feature"]);
         yield* git(cwd, ["fetch", "origin"]);
+        // A single-branch clone can have a fetched ref outside its configured fetch mapping.
+        yield* git(cwd, [
+          "config",
+          "remote.origin.fetch",
+          "+refs/heads/main:refs/remotes/origin/main",
+        ]);
         const checkoutStarted = yield* Deferred.make<void>();
         const releaseCheckout = yield* Deferred.make<void>();
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2455,14 +2461,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["commit", "-m", "add kernel"]);
         const added = yield* git(cwd, ["rev-parse", "HEAD"]);
+        assert.equal((yield* driver.statusDetailsLocal(cwd)).headOid, added);
         yield* git(cwd, ["mv", "src/kernel.cu", "src/kernels.cu"]);
         yield* git(cwd, ["commit", "-m", "rename kernel", "-m", "keeps the launch config"]);
         yield* writeTextFile(cwd, "src/kernels.cu", "__global__ void k() {}\n// tuned\n");
         yield* git(cwd, ["commit", "-am", "tune kernel"]);
         yield* git(cwd, ["tag", "v1"]);
 
+        const head = yield* driver.statusDetailsLocal(cwd);
+        assert.equal(head.headOid, yield* git(cwd, ["rev-parse", "HEAD"]));
         const first = yield* driver.getReviewCommitHistory({
           cwd,
+          ref: head.headOid!,
           path: "src/kernels.cu",
           limit: 2,
           includeBody: true,
@@ -5536,7 +5546,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 const untrackedCache = command.args.includes("--refresh") ? "keep" : "false";
                 assert.deepStrictEqual(
                   command.args.slice(0, 4),
-                  ["-c", "core.fsmonitor=false", "-c", `core.untrackedCache=${untrackedCache}`],
+                  ["-c", "core.fsmonitor=", "-c", `core.untrackedCache=${untrackedCache}`],
                   indexCommand,
                 );
                 indexCommands.add(indexCommand);

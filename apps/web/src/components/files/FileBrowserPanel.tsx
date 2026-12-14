@@ -70,6 +70,7 @@ interface FileBrowserPanelProps {
   cwd: string;
   projectName: string;
   selectedPath: string | null;
+  agentPath?: string | null;
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
@@ -187,6 +188,7 @@ export default function FileBrowserPanel({
   cwd,
   projectName,
   selectedPath,
+  agentPath,
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
@@ -402,6 +404,7 @@ export default function FileBrowserPanel({
   );
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
+  const agentPathRef = useRef(agentPath);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController(
     hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
@@ -440,6 +443,8 @@ export default function FileBrowserPanel({
       const open = row.kind === "directory" && row.isExpanded;
       // Pierre calls this for the rows it renders, which is the only sign of what is on screen.
       revalidateDirectory(open ? path : path.slice(0, Math.max(0, path.lastIndexOf("/"))));
+      if (agentPathRef.current === path)
+        return { icon: "t3-file-icon-agents", title: gt`Agent activity` };
       return open && loadingDirectoriesRef.current.has(path)
         ? { icon: "t3-tree-icon-loading", title: gt`Loading…` }
         : null;
@@ -450,10 +455,12 @@ export default function FileBrowserPanel({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
-    if (loadingDirectoriesRef.current === loadingDirectories) return;
+    if (loadingDirectoriesRef.current === loadingDirectories && agentPathRef.current === agentPath)
+      return;
+    agentPathRef.current = agentPath;
     loadingDirectoriesRef.current = loadingDirectories;
     model.setComposition(model.getComposition());
-  }, [loadingDirectories, model]);
+  }, [loadingDirectories, model, agentPath]);
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
@@ -953,70 +960,80 @@ export default function FileBrowserPanel({
                 if (fileActionBusy) return;
                 const trimmed = fileActionInput.trim().replace(/^\/+/u, "");
                 if (fileActionDialog.kind !== "delete" && !trimmed) return;
+                const fail = (err: unknown) =>
+                  toastManager.add({
+                    type: "error",
+                    title: gt`File operation failed`,
+                    description: thrownErrorMessage(err, m) ?? gt`An error occurred.`,
+                  });
                 setFileActionBusy(true);
                 void (async () => {
-                  try {
-                    if (fileActionDialog.kind === "new-file") {
-                      const res = await runAtomCommand(
-                        appAtomRegistry,
-                        projectEnvironment.writeFile,
-                        {
-                          environmentId,
-                          input: { cwd, relativePath: trimmed, contents: "" },
-                        },
-                      );
-                      if (res._tag === "Failure") throw Cause.squash(res.cause);
-                      handleRefresh();
-                      onOpenFile(panelPath(res.value.relativePath), "kept");
-                    } else if (fileActionDialog.kind === "new-folder") {
-                      const res = await runAtomCommand(
-                        appAtomRegistry,
-                        projectEnvironment.createFolder,
-                        {
-                          environmentId,
-                          input: { cwd, relativePath: trimmed },
-                        },
-                      );
-                      if (res._tag === "Failure") throw Cause.squash(res.cause);
-                      handleRefresh();
-                    } else if (fileActionDialog.kind === "rename") {
-                      const res = await runAtomCommand(
-                        appAtomRegistry,
-                        projectEnvironment.renameEntry,
-                        {
-                          environmentId,
-                          input: {
-                            cwd,
-                            fromRelativePath: fileActionDialog.fromPath,
-                            toRelativePath: trimmed,
-                          },
-                        },
-                      );
-                      if (res._tag === "Failure") throw Cause.squash(res.cause);
-                      handleRefresh();
-                    } else {
-                      const res = await runAtomCommand(
-                        appAtomRegistry,
-                        projectEnvironment.deleteEntry,
-                        {
-                          environmentId,
-                          input: { cwd, relativePath: fileActionDialog.targetPath },
-                        },
-                      );
-                      if (res._tag === "Failure") throw Cause.squash(res.cause);
-                      handleRefresh();
+                  if (fileActionDialog.kind === "new-file") {
+                    const res = await runAtomCommand(
+                      appAtomRegistry,
+                      projectEnvironment.writeFile,
+                      {
+                        environmentId,
+                        input: { cwd, relativePath: trimmed, contents: "" },
+                      },
+                    );
+                    if (res._tag === "Failure") {
+                      fail(Cause.squash(res.cause));
+                      return;
                     }
-                    setFileActionDialog(null);
-                  } catch (err) {
-                    toastManager.add({
-                      type: "error",
-                      title: gt`File operation failed`,
-                      description: thrownErrorMessage(err, m) ?? gt`An error occurred.`,
-                    });
-                  } finally {
-                    setFileActionBusy(false);
+                    handleRefresh();
+                    onOpenFile(panelPath(res.value.relativePath), "kept");
+                  } else if (fileActionDialog.kind === "new-folder") {
+                    const res = await runAtomCommand(
+                      appAtomRegistry,
+                      projectEnvironment.createFolder,
+                      {
+                        environmentId,
+                        input: { cwd, relativePath: trimmed },
+                      },
+                    );
+                    if (res._tag === "Failure") {
+                      fail(Cause.squash(res.cause));
+                      return;
+                    }
+                    handleRefresh();
+                  } else if (fileActionDialog.kind === "rename") {
+                    const res = await runAtomCommand(
+                      appAtomRegistry,
+                      projectEnvironment.renameEntry,
+                      {
+                        environmentId,
+                        input: {
+                          cwd,
+                          fromRelativePath: fileActionDialog.fromPath,
+                          toRelativePath: trimmed,
+                        },
+                      },
+                    );
+                    if (res._tag === "Failure") {
+                      fail(Cause.squash(res.cause));
+                      return;
+                    }
+                    handleRefresh();
+                  } else {
+                    const res = await runAtomCommand(
+                      appAtomRegistry,
+                      projectEnvironment.deleteEntry,
+                      {
+                        environmentId,
+                        input: { cwd, relativePath: fileActionDialog.targetPath },
+                      },
+                    );
+                    if (res._tag === "Failure") {
+                      fail(Cause.squash(res.cause));
+                      return;
+                    }
+                    handleRefresh();
                   }
-                })();
+                  setFileActionDialog(null);
+                })()
+                  .catch(fail)
+                  .finally(() => setFileActionBusy(false));
               }}
             >
               <DialogHeader>

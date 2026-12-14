@@ -877,9 +877,10 @@ export const make = Effect.gen(function* () {
           return pulled.remote;
         }
         // Base refs and merge bases can move without changing divergence counts.
-        if (inputsAtLocalRead === undefined) {
-          if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
-        } else if (inputStamp === null || inputStamp !== (yield* Ref.get(inputsAtLocalRead))) {
+        if (
+          inputsAtLocalRead !== undefined &&
+          (inputStamp === null || inputStamp !== (yield* Ref.get(inputsAtLocalRead)))
+        ) {
           yield* Ref.set(inputsAtLocalRead, null);
           if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
           yield* Ref.set(inputsAtLocalRead, inputStamp);
@@ -1298,11 +1299,7 @@ export const make = Effect.gen(function* () {
   const reconcileCheckedOutRef = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRef")(
     function* (cwd: string) {
       if (!detailedSubscribers.has(cwd)) return;
-      if ((yield* getCachedStatus(cwd))?.remote) {
-        yield* refreshRemoteStatus(cwd, { refreshUpstream: false });
-      } else {
-        yield* refreshLocalStatusCore(cwd);
-      }
+      yield* refreshLocalStatusCore(cwd);
     },
   );
 
@@ -1468,7 +1465,14 @@ export const make = Effect.gen(function* () {
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        Stream.mapEffect(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        // A slow forge lookup must not hold up this checkout's HEAD or the next one's.
+        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        Stream.runForEach(() =>
+          detailedSubscribers.has(cwd) && wantsBranchChanges(cwd)
+            ? retryCheckedOutRef(cwd, refreshRemoteStatus(cwd, { refreshUpstream: false }))
+            : Effect.void,
+        ),
       );
   });
 

@@ -250,6 +250,34 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("applies a template as an editable draft and only schedules it on submit", async () => {
+    setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("button", { name: "Use a template" }).click();
+    await page.getByRole("menuitem", { name: "Weekly dependency review" }).click();
+    await expect
+      .element(page.getByRole("textbox", { name: "Name" }))
+      .toHaveValue("Weekly dependency review");
+    expect(state.upsert).not.toHaveBeenCalled();
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Prompt", exact: true }),
+      "Check the lockfile.",
+    );
+    await page.getByRole("combobox", { name: "Workspace" }).click();
+    await page.getByRole("option", { name: "Use the project checkout" }).click();
+    await page.getByRole("button", { name: "Create task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          prompt: "Check the lockfile.",
+          schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1] },
+        }),
+      }),
+    );
+  });
+
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(

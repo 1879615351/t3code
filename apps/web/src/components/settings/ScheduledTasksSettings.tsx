@@ -15,6 +15,7 @@ import {
   PlayIcon,
   PlusIcon,
   Trash2Icon,
+  WorkflowIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import type {
@@ -82,7 +83,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
+import { RepositoryBranchPicker } from "../RepositoryBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
@@ -98,6 +99,7 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   moveDraftToThread,
+  recurringTaskTemplate,
   scheduleDraftErrors,
   scheduledTaskDestinationThreads,
   toDateTimeLocalValue,
@@ -112,6 +114,7 @@ import {
   unbindDraftFromThread,
   type DraftState,
   type ScheduleMode,
+  type ScheduledTaskTemplate,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
@@ -447,18 +450,30 @@ export function ScheduledTasksSettings(target: {
         {...setting("scheduled-tasks")}
         variant="plain"
         headerAction={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!creationEnvironment}
-            onClick={() =>
-              creationEnvironment &&
-              setEditor({ environmentId: creationEnvironment.environmentId, task: null })
-            }
-          >
-            <PlusIcon className="size-3" />
-            <T>New task</T>
-          </Button>
+          <div className="flex flex-wrap gap-1">
+            {linkedEnvironmentId !== undefined ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                render={<Link to="/workflows" search={{ env: linkedEnvironmentId }} />}
+              >
+                <WorkflowIcon />
+                <T>Workflows</T>
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={!creationEnvironment}
+              onClick={() =>
+                creationEnvironment &&
+                setEditor({ environmentId: creationEnvironment.environmentId, task: null })
+              }
+            >
+              <PlusIcon className="size-3" />
+              <T>New task</T>
+            </Button>
+          </div>
         }
       >
         {scope.kind === "unavailable" ? (
@@ -1459,6 +1474,71 @@ function ScheduledTaskDestination({
   );
 }
 
+function ScheduledTaskTemplates({
+  tasks,
+  onApply,
+}: {
+  readonly tasks: ReadonlyArray<ScheduledTask>;
+  readonly onApply: (template: ScheduledTaskTemplate) => void;
+}) {
+  const gt = useGT();
+  const saved = tasks.flatMap((task) => {
+    const template = recurringTaskTemplate(task);
+    return template ? [{ id: task.id, template }] : [];
+  });
+  const fixed = { scheduleMode: "fixed", intervalMinutes: "15", timeOfDay: "09:00" } as const;
+  const presets = [
+    {
+      ...fixed,
+      title: gt`Daily change summary`,
+      prompt:
+        "Summarize commits from the last 24 hours, grouped by feature. Flag regressions worth checking and cite the relevant commits. Do not change files.",
+      weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
+    },
+    {
+      ...fixed,
+      title: gt`Weekday test report`,
+      prompt:
+        "Run the project's documented test command. Summarize failures with reproduction steps and likely causes. Do not edit code or commit changes.",
+      weekdays: new Set([1, 2, 3, 4, 5]),
+    },
+    {
+      ...fixed,
+      title: gt`Weekly dependency review`,
+      prompt:
+        "Review the project's dependency manifests and lockfiles. List outdated dependencies, prioritize updates, and flag breaking changes. Do not install or update packages.",
+      weekdays: new Set([1]),
+    },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Menu>
+        <MenuTrigger render={<Button size="sm" variant="outline" />}>
+          <T>Use a template</T>
+          <ChevronDownIcon />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          {presets.map((template) => (
+            <MenuItem key={template.title} onClick={() => onApply(template)}>
+              {template.title}
+            </MenuItem>
+          ))}
+          {saved.length > 0 ? <MenuSeparator /> : null}
+          {saved.map(({ id, template }) => (
+            <MenuItem key={id} onClick={() => onApply(template)}>
+              <CopyIcon />
+              <span className="max-w-64 truncate">{template.title}</span>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+      <p className="text-xs text-muted-foreground">
+        <T>Copy the name, prompt and schedule, then edit them before saving.</T>
+      </p>
+    </div>
+  );
+}
+
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
@@ -1791,6 +1871,25 @@ function ScheduledTaskEditorForm({
               <T>This scheduled task no longer exists.</T>
             </p>
           ) : null}
+          {task === null ? (
+            <ScheduledTaskTemplates
+              tasks={
+                tasksQuery.data?.tasks.filter((item) =>
+                  matchesScheduledTaskScope(scope, environmentId, item.projectId),
+                ) ?? []
+              }
+              onApply={async (template) => {
+                if (
+                  (draft.title || draft.prompt) &&
+                  !(await requestConfirmDialog(
+                    gt`Replace the name, prompt and schedule with this template?`,
+                  ))
+                )
+                  return;
+                setDraft((current) => ({ ...current, ...template }));
+              }}
+            />
+          ) : null}
           <Field label={gt`Name`} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
@@ -1886,17 +1985,18 @@ function ScheduledTaskEditorForm({
 
           {draft.workspaceMode === "worktree" ? (
             <Field label={gt`Base branch`} htmlFor="scheduled-task-base-ref">
-              <WorktreeBaseBranchPicker
+              <RepositoryBranchPicker
                 key={`${environmentId}:${selectedProjectId}`}
                 id="scheduled-task-base-ref"
                 environmentId={environmentId}
                 cwd={selectedProject?.workspaceRoot ?? null}
                 value={automaticBaseRefLoading ? "" : worktreeBaseRef}
                 onValueChange={(baseRef) => setDraft((current) => ({ ...current, baseRef }))}
-                startFromOrigin={draft.startFromOrigin}
-                onStartFromOriginChange={(startFromOrigin) =>
-                  setDraft((current) => ({ ...current, startFromOrigin }))
-                }
+                originControl={{
+                  checked: draft.startFromOrigin,
+                  onCheckedChange: (startFromOrigin) =>
+                    setDraft((current) => ({ ...current, startFromOrigin })),
+                }}
                 disabled={saving || !connected}
               />
             </Field>

@@ -120,7 +120,7 @@ export function IdeSearchPanel(props: {
     if (!regex) return;
     setIsReplacing(true);
     let updatedFiles = 0;
-    try {
+    const perform = async () => {
       for (const relativePath of uniquePaths) {
         const readAtom = projectEnvironment.readFile({
           environmentId: props.environmentId,
@@ -140,9 +140,8 @@ export function IdeSearchPanel(props: {
         type: "success",
         title: gt`Replaced in ${{ count: updatedFiles }} ${plural({ count: updatedFiles }, { one: "file", other: "files" })}`,
       });
-    } finally {
-      setIsReplacing(false);
-    }
+    };
+    await perform().finally(() => setIsReplacing(false));
   };
   const observeSentinel = (sentinel: HTMLElement | null) => {
     if (!sentinel) return;

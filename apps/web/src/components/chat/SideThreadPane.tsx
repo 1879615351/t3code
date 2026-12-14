@@ -210,6 +210,7 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
+    props.parentPanel.focusConversation?.();
   };
 
   const deleteSideChat = async () => {
@@ -338,11 +339,19 @@ export default function SideThreadPane(props: {
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
       {isSideChat ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+        <div
+          className={
+            props.parentPanel.focusConversation
+              ? "flex h-7 shrink-0 items-center justify-end gap-1 px-1"
+              : "flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3"
+          }
+        >
+          {props.parentPanel.focusConversation ? null : (
+            <h2 className="min-w-0 flex-1 truncate text-xs font-medium">{title}</h2>
+          )}
           <SharedTooltipTrigger
             render={
               <Button
@@ -467,7 +476,13 @@ export default function SideThreadPane(props: {
         <PoppedOutThreadState threadRef={threadRef} />
       ) : (
         <BackgroundThreadContext value>
-          <ComposerHandleContext value={null}>
+          <ComposerHandleContext
+            value={
+              isSideChat && ownerParentId === parentRef.threadId
+                ? (props.parentPanel.sideChatComposer ?? null)
+                : null
+            }
+          >
             <ChatView
               environmentId={parentRef.environmentId}
               threadId={threadId}

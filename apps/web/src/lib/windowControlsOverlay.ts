@@ -73,6 +73,18 @@ function getNativeTitlebarHeight(): number {
   return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
 }
 
+function captionInsetRight() {
+  const overlay = getWindowControlsOverlay();
+  return overlay?.visible
+    ? Math.max(0, window.innerWidth - overlay.getTitlebarAreaRect().right)
+    : 0;
+}
+
+/** Space reserved by the minimize, maximize and close controls at the end of the title bar. */
+export function useNativeCaptionInsetRight(): number {
+  return useSyncExternalStore(subscribeTitlebarArea, captionInsetRight, () => 0);
+}
+
 export function useNativeTitlebarHeight(): number {
   return useSyncExternalStore(subscribeTitlebarArea, getNativeTitlebarHeight, () => 0);
 }

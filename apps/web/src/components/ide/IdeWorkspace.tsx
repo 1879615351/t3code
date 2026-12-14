@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { threadGitRepositories } from "@t3tools/client-runtime/state/thread-repositories";
 import type {
   EnvironmentId,
+  ScopedThreadRef,
   LspDiagnosticsEntry,
   LspLocation,
   LspServerKey,
+  ProjectId,
 } from "@t3tools/contracts";
 import { isHostPath } from "@t3tools/shared/path";
 import { useNavigate } from "@tanstack/react-router";
@@ -28,7 +31,15 @@ import {
   ServerIcon,
   XIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import FileBrowserPanel from "~/components/files/FileBrowserPanel";
@@ -38,7 +49,6 @@ import { Kbd } from "~/components/ui/kbd";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -56,6 +66,8 @@ import {
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { filesystemEnvironment } from "~/state/filesystem";
+import { useEnvironmentQueryData } from "~/state/query";
 import { useEnvironmentPresentation } from "~/state/presentation";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
@@ -65,19 +77,31 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
 import { ideFixDiagnosticsDraft } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
-import { IdeGitPanel } from "./IdeGitPanel";
 import { IdeGpuMonitorPopover } from "./IdeGpuMonitorPopover";
 import { IdeLspStatusControl, IdeReferencesDrawer } from "./IdeLspControls";
-import { IdeOutlinePanel } from "./IdeOutlinePanel";
-import { pathBaseName, shortRef } from "./idePaths";
-import { IdeProblemsPanel } from "./IdeProblemsPanel";
+import { isIdeLogPath } from "./IdeDataPreview";
+import { ideGitFolders, pathBaseName, shortRef } from "./idePaths";
+import { IdeAgentActivity, IdeCommandOutput, useIdeAgentActivity } from "./IdeAgentActivity";
+import { IdeConnectionStatus } from "./IdeConnectionStatus";
 import { IdeProcessManagerPopover } from "./IdeProcessManagerPopover";
-import { IdeQuickOpenDialog } from "./IdeQuickOpenDialog";
-import { IdeSearchPanel } from "./IdeSearchPanel";
 import { IdeSnippetsPopover } from "./IdeSnippetsPopover";
 import { IdeSshPortForwardPopover } from "./IdeSshPortForwardPopover";
 import { IdeSystemMonitorPopover } from "./IdeSystemMonitorPopover";
 import { IdeTabContent, type IdeTabContext } from "./IdeTabContent";
+
+const IdeGitPanel = lazy(() => import("./IdeGitPanel").then((m) => ({ default: m.IdeGitPanel })));
+const IdeOutlinePanel = lazy(() =>
+  import("./IdeOutlinePanel").then((m) => ({ default: m.IdeOutlinePanel })),
+);
+const IdeProblemsPanel = lazy(() =>
+  import("./IdeProblemsPanel").then((m) => ({ default: m.IdeProblemsPanel })),
+);
+const IdeQuickOpenDialog = lazy(() =>
+  import("./IdeQuickOpenDialog").then((m) => ({ default: m.IdeQuickOpenDialog })),
+);
+const IdeSearchPanel = lazy(() =>
+  import("./IdeSearchPanel").then((m) => ({ default: m.IdeSearchPanel })),
+);
 import {
   type IdeWorkspaceLspState,
   lspLanguageForPath,
@@ -86,16 +110,29 @@ import {
 } from "./useIdeLsp";
 
 export interface IdeWorkspaceProps {
+  readonly layout: "phone" | "compact" | "wide";
+  readonly toolId: string | null;
+  readonly terminalOpen: boolean;
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
+  readonly trackedProjectId: ProjectId | null;
+  readonly worktreePath: string | null;
   readonly projectName: string;
   /** The thread whose file links open here while this workspace shows. */
   readonly threadKey: string | null;
+  readonly agentThread: ScopedThreadRef | null;
+  readonly layoutControls: ReactNode;
+  readonly modeControl: ReactNode;
+  readonly terminalControl: ReactNode;
+  readonly dockHidden: boolean;
   readonly workspaceRevision: string | null;
-  readonly composerDraftTarget: ComposerThreadTarget;
+  readonly onChatAction: IdeTabContext["onChatAction"];
+  readonly toolContent: ReactNode;
+  readonly toolCount: number;
+  readonly setToolHost: (host: HTMLDivElement | null) => void;
+  readonly onShowEditor: () => void;
+  readonly terminal: ReactNode;
   readonly onAskInSideChat: ((draft: string) => void) | null;
-  readonly sideChatUnavailableReason: string | null;
-  readonly onFocusComposer: () => void;
   readonly onOpenAgentChanges: (() => void) | null;
   readonly onForkConversation?: (() => Promise<void>) | null;
   readonly shortcuts: {
@@ -117,6 +154,10 @@ function tabPath(tab: IdeTabSpec): string {
     case "diff":
       return tab.head?.path ?? tab.base?.path ?? "";
   }
+}
+
+function isLogTab(tab: IdeTabSpec) {
+  return tab.kind === "file" && isIdeLogPath(tab.relativePath);
 }
 
 function TabLabel(props: { readonly tab: IdeTabSpec }) {
@@ -172,6 +213,7 @@ function tabTitle(tab: IdeTabSpec): string {
 
 function ActivityButton(props: {
   readonly view: IdeRailView;
+  readonly onToggle: (view: IdeRailView) => void;
   readonly active: boolean;
   readonly label: string;
   readonly badgeCount?: number;
@@ -188,7 +230,7 @@ function ActivityButton(props: {
             "relative flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4.5",
             props.active && "bg-accent text-foreground",
           )}
-          onClick={() => useIdeWorkspaceStore.getState().toggleRailView(props.view)}
+          onClick={() => props.onToggle(props.view)}
         />
       }
       label={props.label}
@@ -354,8 +396,9 @@ function IdeStatusBar(props: {
   const activeLspLanguage = activePath ? lspLanguageForPath(activePath) : null;
 
   return (
-    <div className="flex h-6 shrink-0 items-center gap-2 overflow-x-auto border-t border-border/60 px-2 text-3xs text-muted-foreground [scrollbar-width:none]">
+    <div className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 text-3xs whitespace-nowrap text-muted-foreground [scrollbar-width:none] [&>*]:shrink-0">
       <IdeEnvironmentStatusPill environmentId={props.environmentId} cwd={props.cwd} />
+      <IdeConnectionStatus environmentId={props.environmentId} />
       {sshTarget ? <IdeSshPortForwardPopover target={sshTarget} /> : null}
       <IdeSystemMonitorPopover environmentId={props.environmentId} cwd={props.cwd} />
       <IdeGpuMonitorPopover environmentId={props.environmentId} />
@@ -641,20 +684,84 @@ function IdeBreadcrumbBar(props: {
   );
 }
 
-export default function IdeWorkspace(props: IdeWorkspaceProps) {
+export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProps) {
   const gt = useGT();
   const { environmentId, cwd, threadKey } = props;
+  const folders = useEnvironmentQueryData(
+    props.trackedProjectId && !props.worktreePath
+      ? filesystemEnvironment.listFolders({
+          environmentId,
+          input: { projectId: props.trackedProjectId },
+        })
+      : null,
+  );
+  const task = useEnvironmentQueryData(
+    props.trackedProjectId && props.worktreePath
+      ? filesystemEnvironment.taskFolder({
+          environmentId,
+          input: { worktreePath: props.worktreePath },
+        })
+      : null,
+  );
+  const gitFolders = ideGitFolders(
+    cwd,
+    threadGitRepositories({
+      changed: [],
+      folders: folders?.folders ?? null,
+      taskFolder: task?.taskFolder ?? null,
+      threadCwd: cwd,
+    }),
+  );
   const { resolvedTheme } = useTheme();
   const workspaceKey = ideWorkspaceKey(environmentId, cwd);
   const workspace = useIdeWorkspaceStore((state) =>
     selectIdeWorkspaceTabs(state.byWorkspace, workspaceKey),
   );
-  const railView = useIdeWorkspaceStore((state) => state.railView);
+  const phone = props.layout === "phone";
+  const compact = props.layout !== "wide";
+  const problemsOpen = useIdeWorkspaceStore((state) => state.problemsOpen);
+  const selectedRail = useIdeWorkspaceStore((state) => state.railView);
+  // Let a tool opened from chat take over a phone's only pane. Tapping a view
+  // again brings the rail back without closing the underlying tool or editor.
+  const [covered, setCovered] = useState({
+    tool: props.toolId,
+    terminal: props.terminalOpen,
+    problems: problemsOpen,
+    rail: selectedRail,
+  });
+  const [railDismissed, setRailDismissed] = useState(
+    !!workspace.activeTabId || !!props.toolId || props.terminalOpen || problemsOpen,
+  );
+  if (
+    covered.tool !== props.toolId ||
+    covered.terminal !== props.terminalOpen ||
+    covered.problems !== problemsOpen ||
+    covered.rail !== selectedRail
+  ) {
+    setCovered({
+      tool: props.toolId,
+      terminal: props.terminalOpen,
+      problems: problemsOpen,
+      rail: selectedRail,
+    });
+    if (covered.rail !== selectedRail) setRailDismissed(false);
+    else if (props.toolId || props.terminalOpen || problemsOpen) setRailDismissed(true);
+  }
+  const railView = phone && railDismissed ? null : selectedRail;
   const splitRatio = useIdeWorkspaceStore((state) => state.splitRatio);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
-  const activeTab = workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null;
+  const selectedTab = workspace.tabs.find((tab) => tab.id === workspace.activeTabId) ?? null;
+  const logTab = selectedTab?.kind === "file" && isLogTab(selectedTab) ? selectedTab : null;
+  // Opening a log uses the output drawer. Keep the last editor (including a preview) mounted.
+  const [editorId, setEditorId] = useState<string | null>(null);
+  if (!logTab && editorId !== workspace.activeTabId) setEditorId(workspace.activeTabId);
+  const activeTab = logTab
+    ? (workspace.tabs.find((tab) => tab.id === editorId && !isLogTab(tab)) ??
+      workspace.tabs.findLast((tab) => !isLogTab(tab)) ??
+      null)
+    : selectedTab;
   const splitTab =
     workspace.splitTabId != null
       ? (workspace.tabs.find((tab) => tab.id === workspace.splitTabId) ?? null)
@@ -723,12 +830,26 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     });
   });
 
+  const toggleView = (view: IdeRailView) => {
+    const store = useIdeWorkspaceStore.getState();
+    if (phone && view !== "problems" && railDismissed) {
+      setRailDismissed(false);
+      store.showRailView(view);
+    } else store.toggleRailView(view);
+  };
+  const showTab = useStableCallback((spec: IdeTabSpec) => {
+    if (phone) setRailDismissed(true);
+    if (!isLogTab(spec)) props.onShowEditor();
+    else if (problemsOpen) useIdeWorkspaceStore.getState().toggleRailView("problems");
+  });
   const openTab = useStableCallback(
     (spec: IdeTabSpec, preview: boolean, line?: number, recordHistory = true) => {
+      showTab(spec);
       if (recordHistory) pushNavHistory(spec, line);
-      useIdeWorkspaceStore
-        .getState()
-        .openTab(workspaceKey, spec, { preview, ...(line === undefined ? {} : { line }) });
+      useIdeWorkspaceStore.getState().openTab(workspaceKey, spec, {
+        preview: preview && !isLogTab(spec),
+        ...(line === undefined ? {} : { line }),
+      });
     },
   );
   const navigateHistory = useStableCallback((delta: -1 | 1) => {
@@ -792,15 +913,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     }
   });
   const fixDiagnosticsWithAgent = useStableCallback((entry: LspDiagnosticsEntry) => {
-    const draft = ideFixDiagnosticsDraft(entry);
-    if (props.onAskInSideChat) {
-      props.onAskInSideChat(draft);
-      return;
-    }
-    const store = useComposerDraftStore.getState();
-    const existing = store.getComposerDraft(props.composerDraftTarget)?.prompt ?? "";
-    store.setPrompt(props.composerDraftTarget, existing ? `${existing}\n\n${draft}` : draft);
-    props.onFocusComposer();
+    props.onChatAction(ideFixDiagnosticsDraft(entry));
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the thread's file links, which other surfaces open through the panel store, into this editor while it shows
@@ -893,16 +1006,30 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigateHistory]);
 
+  const agent = useIdeAgentActivity({
+    cwd,
+    thread: props.agentThread,
+    worktreePath: props.worktreePath,
+    canFollow:
+      (!compact || (props.dockHidden && (!phone || !railView))) &&
+      pendingPaths.size === 0 &&
+      !props.toolContent &&
+      !problemsOpen &&
+      !logTab,
+    openFile: (path, line) => openTab(ideFileTab(path), true, line, false),
+  });
   const tabContext: IdeTabContext = {
+    agent: agent.activity,
+    agentThread: props.agentThread,
+    checkpoint: agent.checkpoint,
     environmentId,
     cwd,
+    gitFolders,
     workspaceKey,
     workspaceRevision: props.workspaceRevision,
     dark: resolvedTheme === "dark",
-    composerDraftTarget: props.composerDraftTarget,
+    onChatAction: props.onChatAction,
     onAskInSideChat: props.onAskInSideChat,
-    sideChatUnavailableReason: props.sideChatUnavailableReason,
-    onFocusComposer: props.onFocusComposer,
     onPendingChange: handlePendingChange,
     lsp,
     dismissedInstallServers,
@@ -927,27 +1054,67 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
     isElectron && "drag-region",
   );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 bg-background" data-ide-workspace>
+    <div
+      className={cn("flex min-h-0 min-w-0 flex-1 bg-background", phone && "flex-col")}
+      data-ide-workspace
+      onPointerDownCapture={(event) => {
+        if (event.target instanceof Element && !event.target.closest("[data-ide-agent-controls]"))
+          agent.pause();
+      }}
+      onWheelCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest(".cm-editor")) agent.pause();
+      }}
+      onKeyDownCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest(".cm-editor")) agent.pause();
+      }}
+    >
       <nav
         aria-label={gt`IDE views`}
-        className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border/60"
+        className={
+          phone
+            ? "flex h-11 shrink-0 items-center justify-evenly gap-1 border-b border-border/60 [&_button]:size-10"
+            : "flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border/60"
+        }
       >
-        <div className={cn(titlebar, "w-full")} />
-        <ActivityButton view="explorer" active={railView === "explorer"} label={gt`Explorer`}>
+        {compact ? null : (
+          <div className={cn(titlebar, "w-full justify-center")}>{props.modeControl}</div>
+        )}
+        <ActivityButton
+          onToggle={toggleView}
+          view="explorer"
+          active={railView === "explorer"}
+          label={gt`Explorer`}
+        >
           <FilesIcon />
         </ActivityButton>
-        <ActivityButton view="search" active={railView === "search"} label={gt`Search`}>
+        <ActivityButton
+          onToggle={toggleView}
+          view="search"
+          active={railView === "search"}
+          label={gt`Search`}
+        >
           <SearchIcon />
         </ActivityButton>
-        <ActivityButton view="git" active={railView === "git"} label={gt`Source control`}>
+        <ActivityButton
+          onToggle={toggleView}
+          view="git"
+          active={railView === "git"}
+          label={gt`Source control`}
+        >
           <GitBranchIcon />
         </ActivityButton>
-        <ActivityButton view="outline" active={railView === "outline"} label={gt`Outline`}>
+        <ActivityButton
+          onToggle={toggleView}
+          view="outline"
+          active={railView === "outline"}
+          label={gt`Outline`}
+        >
           <ListTreeIcon />
         </ActivityButton>
         <ActivityButton
+          onToggle={toggleView}
           view="problems"
-          active={railView === "problems"}
+          active={problemsOpen}
           label={gt`Problems`}
           badgeCount={problemCount}
         >
@@ -957,19 +1124,26 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
       {railView === null ? null : (
         <aside
           aria-label={gt`IDE side panel`}
-          className="relative flex min-h-0 shrink-0 flex-col border-r border-border/60"
+          className={
+            phone
+              ? "relative flex min-h-0 flex-1 flex-col"
+              : "relative flex min-h-0 shrink-0 flex-col border-r border-border/60"
+          }
           style={
-            {
-              [RESIZABLE_WIDTH_PROPERTY]: `${railWidth}px`,
-              width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
-            } as CSSProperties
+            phone
+              ? undefined
+              : ({
+                  maxWidth: "calc(100% - 21rem)",
+                  [RESIZABLE_WIDTH_PROPERTY]: `${railWidth}px`,
+                  width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
+                } as CSSProperties)
           }
         >
           <div
             className={cn(
               titlebar,
               "px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              !compact && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             <span className="truncate">
@@ -992,6 +1166,13 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
               environmentId={environmentId}
               cwd={cwd}
               projectName={props.projectName}
+              agentPath={
+                agent.activity?.active &&
+                agent.activity.last &&
+                agent.activity.last.kind !== "command"
+                  ? agent.activity.last.path
+                  : null
+              }
               selectedPath={activeFilePath}
               selectedPathRevealId={0}
               workspaceMutationId={props.workspaceRevision}
@@ -1000,56 +1181,58 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
               }
             />
           ) : railView === "search" ? (
-            <IdeSearchPanel
-              key={workspaceKey}
-              environmentId={environmentId}
-              cwd={cwd}
-              onOpenMatch={(path, line, preview) => openTab(ideFileTab(path), preview, line)}
-            />
+            <Suspense fallback={null}>
+              <IdeSearchPanel
+                key={workspaceKey}
+                environmentId={environmentId}
+                cwd={cwd}
+                onOpenMatch={(path, line, preview) => openTab(ideFileTab(path), preview, line)}
+              />
+            </Suspense>
           ) : railView === "git" ? (
-            <IdeGitPanel
-              key={workspaceKey}
-              environmentId={environmentId}
-              cwd={cwd}
-              workspaceRevision={props.workspaceRevision}
-              activeFilePath={activeFilePath}
-              onOpenTab={(spec, preview) => openTab(spec, preview)}
-              onAskInSideChat={props.onAskInSideChat}
-              onOpenAgentChanges={props.onOpenAgentChanges}
-            />
+            <Suspense fallback={null}>
+              <IdeGitPanel
+                key={workspaceKey}
+                environmentId={environmentId}
+                cwd={cwd}
+                gitFolders={gitFolders}
+                pendingPaths={pendingPaths}
+                workspaceRevision={props.workspaceRevision}
+                activeFilePath={activeFilePath}
+                onOpenTab={(spec, preview) => openTab(spec, preview)}
+                onChatAction={props.onChatAction}
+                onOpenAgentChanges={props.onOpenAgentChanges}
+              />
+            </Suspense>
           ) : railView === "outline" ? (
-            <IdeOutlinePanel
-              environmentId={environmentId}
-              cwd={cwd}
-              activeFilePath={activeOutlinePath}
-              onRevealLine={(line) => {
-                if (activeTab?.kind === "file" || activeTab?.kind === "external-file") {
-                  openTab(activeTab, false, line);
-                }
-              }}
-            />
-          ) : (
-            <IdeProblemsPanel
-              diagnosticsByPath={lsp.diagnosticsByPath}
-              onOpenLocation={(path, external, line) =>
-                openTab(external ? ideExternalFileTab(path) : ideFileTab(path), false, line)
-              }
-              onFixWithAgent={fixDiagnosticsWithAgent}
+            <Suspense fallback={null}>
+              <IdeOutlinePanel
+                environmentId={environmentId}
+                cwd={cwd}
+                activeFilePath={activeOutlinePath}
+                onRevealLine={(line) => {
+                  if (activeTab?.kind === "file" || activeTab?.kind === "external-file") {
+                    openTab(activeTab, false, line);
+                  }
+                }}
+              />
+            </Suspense>
+          ) : null}
+          {phone ? null : (
+            <RightPanelResizeHandle
+              handlers={railResizeHandlers}
+              label={gt`Resize side panel`}
+              className="right-0 left-auto translate-x-1/2"
             />
           )}
-          <RightPanelResizeHandle
-            handlers={railResizeHandlers}
-            label={gt`Resize side panel`}
-            className="right-0 left-auto translate-x-1/2"
-          />
         </aside>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className={phone && railView ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
         <div
           className={cn(
             titlebar,
             "items-end border-b border-border/60",
-            railView === null && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+            !compact && railView === null && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
           )}
         >
           <div
@@ -1059,7 +1242,7 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             data-drag-region-clipped-no-drag
           >
             {workspace.tabs.map((tab) => {
-              const active = tab.id === workspace.activeTabId;
+              const active = !props.toolContent && tab.id === workspace.activeTabId;
               const dirty = tab.kind === "file" && pendingPaths.has(tab.relativePath);
               return (
                 <SharedTooltipTrigger
@@ -1111,9 +1294,10 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
                         event.preventDefault();
                         setTabContextMenu({ tab, x: event.clientX, y: event.clientY });
                       }}
-                      onClick={() =>
-                        useIdeWorkspaceStore.getState().activateTab(workspaceKey, tab.id)
-                      }
+                      onClick={() => {
+                        showTab(tab);
+                        useIdeWorkspaceStore.getState().activateTab(workspaceKey, tab.id);
+                      }}
                       onDoubleClick={() =>
                         useIdeWorkspaceStore.getState().keepTab(workspaceKey, tab.id)
                       }
@@ -1164,84 +1348,173 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
               );
             })}
           </div>
-        </div>
-        <IdeBreadcrumbBar
-          activeTab={activeTab}
-          canGoBack={currentNav.index > 0}
-          canGoForward={currentNav.index >= 0 && currentNav.index < currentNav.entries.length - 1}
-          onGoBack={() => navigateHistory(-1)}
-          onGoForward={() => navigateHistory(1)}
-          onQuickOpen={() => setQuickOpenState({ open: true, initialQuery: "" })}
-          onForkConversation={props.onForkConversation ?? null}
-          isSplitOpen={splitTab !== null}
-          onToggleSplit={() => {
-            const store = useIdeWorkspaceStore.getState();
-            if (splitTab !== null) {
-              store.setSplitTab(workspaceKey, null);
-            } else if (activeTab) {
-              store.setSplitTab(workspaceKey, activeTab.id);
-            }
-          }}
-        />
-        <div ref={splitContainerRef} className="flex min-h-0 flex-1">
-          <div
-            className="min-h-0 min-w-0"
-            style={splitTab ? { flex: `0 0 ${Math.round(splitRatio * 1000) / 10}%` } : { flex: 1 }}
-          >
-            {activeTab ? (
-              <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
-            ) : (
-              <EmptyEditor shortcuts={props.shortcuts} />
-            )}
+          <div className="flex h-full shrink-0 items-center">
+            <IdeAgentActivity agent={agent} />
           </div>
-          {splitTab ? (
-            <>
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={gt`Resize split editor`}
-                className="w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60"
-                onDoubleClick={() => useIdeWorkspaceStore.getState().setSplitRatio(0.5)}
-                onPointerDown={(event) => {
-                  const target = event.currentTarget;
-                  target.setPointerCapture(event.pointerId);
-                  const onMove = (moveEvent: PointerEvent) => {
-                    const rect = splitContainerRef.current?.getBoundingClientRect();
-                    if (!rect || rect.width <= 0) return;
-                    const ratio = (moveEvent.clientX - rect.left) / rect.width;
-                    useIdeWorkspaceStore.getState().setSplitRatio(ratio);
-                  };
-                  const onUp = () => {
-                    target.removeEventListener("pointermove", onMove);
-                    target.removeEventListener("pointerup", onUp);
-                    target.removeEventListener("pointercancel", onUp);
-                  };
-                  target.addEventListener("pointermove", onMove);
-                  target.addEventListener("pointerup", onUp);
-                  target.addEventListener("pointercancel", onUp);
-                }}
-              />
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-2.5 text-3xs text-muted-foreground">
-                  <span className="min-w-0 truncate font-mono text-foreground">
-                    {tabTitle(splitTab)}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={gt`Close split editor`}
-                    className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground"
-                    onClick={() => useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, null)}
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1">
-                  <IdeTabContent key={`split:${splitTab.id}`} context={tabContext} tab={splitTab} />
-                </div>
-              </div>
-            </>
+          <div
+            ref={setToolHost}
+            className={cn(
+              "flex h-full min-w-0 items-center [-webkit-app-region:no-drag]",
+              props.toolCount ? "w-2/5 max-w-lg" : "w-10",
+            )}
+          />
+          {!compact && props.layoutControls ? (
+            <div
+              className={cn(
+                "flex h-full shrink-0 items-center pr-1",
+                props.dockHidden && "wco:pr-(--workspace-native-controls-inset)",
+              )}
+            >
+              {props.layoutControls}
+            </div>
           ) : null}
         </div>
+        {props.toolContent ? (
+          <div
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+            data-ide-tool
+            data-preview-panel-mode="embedded"
+          >
+            {props.toolContent}
+          </div>
+        ) : (
+          <>
+            <IdeBreadcrumbBar
+              activeTab={activeTab}
+              canGoBack={currentNav.index > 0}
+              canGoForward={
+                currentNav.index >= 0 && currentNav.index < currentNav.entries.length - 1
+              }
+              onGoBack={() => navigateHistory(-1)}
+              onGoForward={() => navigateHistory(1)}
+              onQuickOpen={() => setQuickOpenState({ open: true, initialQuery: "" })}
+              onForkConversation={props.onForkConversation ?? null}
+              isSplitOpen={splitTab !== null}
+              onToggleSplit={() => {
+                const store = useIdeWorkspaceStore.getState();
+                if (splitTab !== null) {
+                  store.setSplitTab(workspaceKey, null);
+                } else if (activeTab) {
+                  store.setSplitTab(workspaceKey, activeTab.id);
+                }
+              }}
+            />
+            <div ref={splitContainerRef} className={cn("flex min-h-0 flex-1", phone && "flex-col")}>
+              <div
+                className="min-h-0 min-w-0"
+                style={
+                  splitTab ? { flex: `0 0 ${Math.round(splitRatio * 1000) / 10}%` } : { flex: 1 }
+                }
+              >
+                {activeTab ? (
+                  <IdeTabContent key={activeTab.id} context={tabContext} tab={activeTab} />
+                ) : (
+                  <EmptyEditor shortcuts={props.shortcuts} />
+                )}
+              </div>
+              {splitTab ? (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation={phone ? "horizontal" : "vertical"}
+                    aria-label={gt`Resize split editor`}
+                    className={cn(
+                      "shrink-0 touch-none bg-border/60 transition-colors hover:bg-primary/60",
+                      phone ? "h-2 cursor-row-resize" : "w-1 cursor-col-resize",
+                    )}
+                    onDoubleClick={() => useIdeWorkspaceStore.getState().setSplitRatio(0.5)}
+                    onPointerDown={(event) => {
+                      const target = event.currentTarget;
+                      target.setPointerCapture(event.pointerId);
+                      const onMove = (moveEvent: PointerEvent) => {
+                        const rect = splitContainerRef.current?.getBoundingClientRect();
+                        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                        const ratio = phone
+                          ? (moveEvent.clientY - rect.top) / rect.height
+                          : (moveEvent.clientX - rect.left) / rect.width;
+                        useIdeWorkspaceStore.getState().setSplitRatio(ratio);
+                      };
+                      const onUp = () => {
+                        target.removeEventListener("pointermove", onMove);
+                        target.removeEventListener("pointerup", onUp);
+                        target.removeEventListener("pointercancel", onUp);
+                      };
+                      target.addEventListener("pointermove", onMove);
+                      target.addEventListener("pointerup", onUp);
+                      target.addEventListener("pointercancel", onUp);
+                    }}
+                  />
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-2.5 text-3xs text-muted-foreground">
+                      <span className="min-w-0 truncate font-mono text-foreground">
+                        {tabTitle(splitTab)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={gt`Close split editor`}
+                        className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-accent hover:text-foreground"
+                        onClick={() =>
+                          useIdeWorkspaceStore.getState().setSplitTab(workspaceKey, null)
+                        }
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                      <IdeTabContent
+                        key={`split:${splitTab.id}`}
+                        context={tabContext}
+                        tab={splitTab}
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </>
+        )}
+        {agent.command && !problemsOpen && !logTab ? (
+          <IdeCommandOutput agent={agent} item={agent.command} />
+        ) : logTab || problemsOpen ? (
+          <div
+            data-ide-output
+            className="flex h-[30%] min-h-24 flex-col overflow-hidden border-t border-border"
+          >
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/50 px-2 text-xs">
+              {problemsOpen ? <T>Problems</T> : logTab?.relativePath}
+              <button
+                className="rounded p-1 hover:bg-accent"
+                aria-label={gt`Close`}
+                onClick={() => {
+                  const store = useIdeWorkspaceStore.getState();
+                  if (problemsOpen) store.toggleRailView("problems");
+                  else if (logTab) {
+                    store.closeTab(workspaceKey, logTab.id);
+                    if (activeTab) store.activateTab(workspaceKey, activeTab.id);
+                  }
+                }}
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+            {problemsOpen ? (
+              <Suspense fallback={null}>
+                <IdeProblemsPanel
+                  diagnosticsByPath={lsp.diagnosticsByPath}
+                  onOpenLocation={(path, external, line) =>
+                    openTab(external ? ideExternalFileTab(path) : ideFileTab(path), false, line)
+                  }
+                  onFixWithAgent={fixDiagnosticsWithAgent}
+                />
+              </Suspense>
+            ) : logTab ? (
+              <div className="min-h-0 flex-1">
+                <IdeTabContent key={logTab.id} context={tabContext} tab={logTab} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {props.terminal}
         {tabContextMenu ? (
           <div
             role="menu"
@@ -1342,20 +1615,30 @@ export default function IdeWorkspace(props: IdeWorkspaceProps) {
             onClose={() => setReferencesState(null)}
           />
         ) : null}
-        <IdeStatusBar environmentId={environmentId} cwd={cwd} activeTab={activeTab} lsp={lsp} />
+        <div
+          className="flex h-7 min-w-0 shrink-0 items-center gap-1 border-t border-border/60 px-1 pointer-coarse:h-10"
+          data-ide-status-bar
+        >
+          {compact ? null : props.terminalControl}
+          <IdeStatusBar environmentId={environmentId} cwd={cwd} activeTab={activeTab} lsp={lsp} />
+        </div>
       </div>
-      <IdeQuickOpenDialog
-        open={quickOpenState.open}
-        initialQuery={quickOpenState.initialQuery}
-        environmentId={environmentId}
-        cwd={cwd}
-        activeFilePath={activeOutlinePath}
-        openTabs={workspace.tabs}
-        onOpenChange={(open) => setQuickOpenState((current) => ({ ...current, open }))}
-        onOpenFile={(relativePath, line) => openTab(ideFileTab(relativePath), false, line)}
-        onOpenLocation={openLocation}
-        onGoToLine={handleGoToLine}
-      />
+      {quickOpenState.open ? (
+        <Suspense fallback={null}>
+          <IdeQuickOpenDialog
+            open={quickOpenState.open}
+            initialQuery={quickOpenState.initialQuery}
+            environmentId={environmentId}
+            cwd={cwd}
+            activeFilePath={activeOutlinePath}
+            openTabs={workspace.tabs}
+            onOpenChange={(open) => setQuickOpenState((current) => ({ ...current, open }))}
+            onOpenFile={(relativePath, line) => openTab(ideFileTab(relativePath), false, line)}
+            onOpenLocation={openLocation}
+            onGoToLine={handleGoToLine}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

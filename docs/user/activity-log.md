@@ -8,6 +8,16 @@ The activity log shows what an agent is doing during a turn—shell commands, fi
 - Expand an individual tool call to view its output. Running commands stream live, showing the most recent output for long logs.
 - Select **Open diff** on a file change to review the edit.
 
+## Follow a conversation in the IDE
+
+On desktop or web, select **Agent activity** beside the editor tabs. Choose **Edits only** (the default), **All activity**, or **Off**. All activity can follow recognized file reads and display command output. Navigating or editing by hand pauses following for the current run. Select **Resume following** to catch up. In split chat the focused conversation supplies the activity. The IDE only follows files in the current workspace.
+
+The same menu lists changed files, recorded checks, unresolved plan steps and tool durations. Token counts and context capacity depend on what the provider reports. The first response measures time to the first recorded assistant message. A completed command without an exit code does not establish that the tests passed.
+
+In a text editor, use the arrows to review each change. **Accept** keeps the change already on disk. **Reject** reverses a recorded edit after the run finishes and the server verifies the file version. Unmatched changes, truncated files and changes known only from checkpoints cannot be automatically reverted. **Refine** and **Explain** prepare a message for you to review and send.
+
+If your connection drops, keep writing in the composer. After reconnecting, select **Send saved draft** or **Keep editing**. Reconnection alone never sends the draft.
+
 ## Hide tool calls
 
 Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Settings → Appearance → Tool calls in chat** (mobile) to reduce noise in the conversation. This setting applies per device or browser.

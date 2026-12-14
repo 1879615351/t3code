@@ -1,7 +1,8 @@
 import type { EnvironmentId, SystemStatsResult } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ActivityIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useVisiblePoll } from "./useVisiblePoll";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -22,22 +23,15 @@ export function IdeSystemMonitorPopover(props: {
   const [stats, setStats] = useState<SystemStatsResult | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls host CPU, memory, and workspace disk stats periodically
-  useEffect(() => {
-    let cancelled = false;
-    const poll = () => {
-      void runServerGetSystemStats(props.environmentId, props.cwd).then((res) => {
-        if (!cancelled && res) setStats(res);
-      });
-    };
-    poll();
-    const intervalMs = open ? 3_000 : 15_000;
-    const timer = window.setInterval(poll, intervalMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [props.environmentId, props.cwd, open]);
+  useVisiblePoll(
+    JSON.stringify([props.environmentId, props.cwd]),
+    open ? 3_000 : 30_000,
+    async (signal) => {
+      const res = await runServerGetSystemStats(props.environmentId, props.cwd);
+      if (!signal.aborted && res) setStats(res);
+    },
+    open ? 0 : 1_500,
+  );
 
   if (!stats) return null;
 

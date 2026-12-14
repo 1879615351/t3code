@@ -145,6 +145,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("readFile", () => {
+    it.effect(
+      "revalidates cached bodies and refuses stale review writes, including same-length edits",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const cwd = yield* makeTempDir;
+          const path = { cwd, relativePath: "review.ts" };
+          yield* writeTextFile(cwd, path.relativePath, "old\n");
+          const first = yield* files.readFile({ ...path, ifNoneMatch: "" });
+          expect(first.revision).toMatch(/^[a-f0-9]{64}$/u);
+          const same = yield* files.readFile({ ...path, ifNoneMatch: first.revision! });
+          expect(same.notModified).toBe(true);
+          expect(same.contents).toBe("");
+          yield* writeTextFile(cwd, path.relativePath, "new\n");
+          yield* files
+            .writeFile({ ...path, expectedRevision: first.revision!, contents: "stale" })
+            .pipe(Effect.flip);
+          const changed = yield* files.readFile({ ...path, ifNoneMatch: first.revision! });
+          expect(changed.contents).toBe("new\n");
+          yield* files.writeFile({ ...path, expectedRevision: changed.revision!, contents: "ok" });
+          expect((yield* files.readFile(path)).contents).toBe("ok");
+        }),
+    );
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

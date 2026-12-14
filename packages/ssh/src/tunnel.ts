@@ -1,3 +1,10 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Streaming SHA-256 and Zstd-to-gzip transcode for compact SSH archives.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Streaming Zstd-to-gzip fallback when a remote host lacks zstd.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Streaming Zstd-to-gzip fallback pipeline.
+import * as NodeStreamPromises from "node:stream/promises";
+import * as NodeZlib from "node:zlib";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -6,6 +13,9 @@ import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentEnsureOptions,
   DesktopSshEnvironmentTarget,
+  DesktopSshLspInput,
+  DesktopSshLspResult,
+  LspServerKey,
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
@@ -19,12 +29,12 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -235,6 +245,9 @@ export interface SshEnvironmentManagerShape {
     SshEnvironmentEffectError,
     SshEnvironmentEffectContext
   >;
+  readonly ensureLsp: (
+    input: DesktopSshLspInput,
+  ) => Effect.Effect<DesktopSshLspResult, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
   readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
@@ -256,9 +269,22 @@ const RemoteLaunchResult = Schema.Struct({
 const RemoteUploadProbeResult = Schema.Struct({
   ready: Schema.Boolean,
   platformKey: Schema.NullOr(Schema.String),
+  systemRuntime: Schema.optional(Schema.Boolean),
   installedSha256: Schema.optional(Schema.NullOr(Schema.String)),
-  installedLspSha256: Schema.optional(Schema.NullOr(Schema.String)),
+  hasZstd: Schema.optional(Schema.Boolean),
 });
+
+const decodeRemoteLspProbe = Schema.decodeEffect(
+  fromLenientJson(
+    Schema.Struct({
+      platformKey: Schema.NullOr(
+        Schema.Literals(["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"]),
+      ),
+      installedSha256: Schema.NullOr(Schema.String),
+      hasZstd: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
 
 const RemotePairingResult = Schema.Struct({
   credential: Schema.String,
@@ -551,6 +577,8 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
+# A host-provided t3 may live outside ~/.t3/runtime/versions.
+export T3CODE_BUNDLED_LSP_DIR="\${T3CODE_BUNDLED_LSP_DIR:-$HOME/.t3/runtime/bundled-lsp}"
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
 if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
@@ -1242,10 +1270,12 @@ const REMOTE_UPLOAD_PROBE_SCRIPT = `set -eu
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 T3_READY=false
+T3_SYSTEM_RUNTIME=false
 T3_INSTALLED_SHA='null'
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
 if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
   T3_READY=true
+  T3_SYSTEM_RUNTIME=true
 elif [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
   T3_READY=true
   T3_RAW_SHA="$(cat "$T3_RUNTIME_DIR/.archive-sha256" 2>/dev/null || true)"
@@ -1255,35 +1285,62 @@ elif [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete"
       ;;
   esac
 fi
-T3_INSTALLED_LSP_SHA='null'
-T3_LSP_DIR="$HOME/.t3/runtime/bundled-lsp"
-if [ -d "$T3_LSP_DIR" ]; then
-  T3_RAW_LSP_SHA="$(cat "$T3_LSP_DIR/.lsp-sha256" 2>/dev/null || true)"
-  case "$T3_RAW_LSP_SHA" in
-    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
-      T3_INSTALLED_LSP_SHA="\\"$T3_RAW_LSP_SHA\\""
-      ;;
-  esac
-fi
 case "$(uname -s) $(uname -m)" in
   "Darwin arm64") T3_PLATFORM_KEY='"darwin-arm64"' ;;
   "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY='"linux-arm64"' ;;
   "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY='"linux-x64"' ;;
   *) T3_PLATFORM_KEY='null' ;;
 esac
-printf '{"ready":%s,"platformKey":%s,"installedSha256":%s,"installedLspSha256":%s}\\n' "$T3_READY" "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA" "$T3_INSTALLED_LSP_SHA"
+T3_HAS_ZSTD=false
+if command -v zstd >/dev/null 2>&1; then
+  T3_HAS_ZSTD=true
+fi
+printf '{"ready":%s,"systemRuntime":%s,"platformKey":%s,"installedSha256":%s,"hasZstd":%s}\\n' "$T3_READY" "$T3_SYSTEM_RUNTIME" "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA" "$T3_HAS_ZSTD"
+`;
+
+const REMOTE_LSP_PATHS_SCRIPT = `T3_TOOL=@@T3_TOOL@@
+T3_LSP_ROOT="$HOME/.t3/runtime/bundled-lsp"
+T3_TOOL_DIR="$T3_LSP_ROOT/$T3_TOOL"
+has_tool() {
+  case "$T3_TOOL" in
+    clangd) [ -x "$1/bin/clangd" ] ;;
+    basedpyright) [ -f "$1/langserver.index.js" ] ;;
+    *) exit 1 ;;
+  esac
+}`;
+
+const REMOTE_LSP_PROBE_SCRIPT = `set -eu
+${REMOTE_LSP_PATHS_SCRIPT}
+case "$(uname -s) $(uname -m)" in
+  "Darwin arm64") T3_PLATFORM_KEY='"darwin-arm64"' ;;
+  "Darwin x86_64") T3_PLATFORM_KEY='"darwin-x64"' ;;
+  "Linux arm64" | "Linux aarch64") T3_PLATFORM_KEY='"linux-arm64"' ;;
+  "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY='"linux-x64"' ;;
+  *) T3_PLATFORM_KEY='null' ;;
+esac
+T3_INSTALLED_SHA=null
+if has_tool "$T3_TOOL_DIR"; then
+  # Older combined archives stored a single digest at the bundle root.
+  T3_SHA="$(cat "$T3_TOOL_DIR/.lsp-sha256" 2>/dev/null || cat "$T3_LSP_ROOT/.lsp-sha256" 2>/dev/null || true)"
+  case "$T3_SHA" in
+    "" | *[!0-9a-f]*) ;;
+    *) T3_INSTALLED_SHA="\\"$T3_SHA\\"" ;;
+  esac
+fi
+T3_HAS_ZSTD=false
+if command -v zstd >/dev/null 2>&1; then
+  T3_HAS_ZSTD=true
+fi
+printf '{"platformKey":%s,"installedSha256":%s,"hasZstd":%s}\\n' "$T3_PLATFORM_KEY" "$T3_INSTALLED_SHA" "$T3_HAS_ZSTD"
 `;
 
 const REMOTE_UPLOAD_LSP_INSTALL_SCRIPT = `set -eu
+${REMOTE_LSP_PATHS_SCRIPT}
 T3_ARCHIVE=@@T3_ARCHIVE@@
 T3_EXPECTED=@@T3_EXPECTED_SHA256@@
-T3_LSP_DIR="$HOME/.t3/runtime/bundled-lsp"
-if [ -d "$T3_LSP_DIR" ] && [ "$(cat "$T3_LSP_DIR/.lsp-sha256" 2>/dev/null)" = "$T3_EXPECTED" ]; then
-  cat >/dev/null
-  exit 0
-fi
-mkdir -p "$HOME/.t3/runtime"
-T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/.lsp-staging-XXXXXX")"
+T3_CACHE_SHA=@@T3_CACHE_SHA256@@
+mkdir -p "$T3_LSP_ROOT"
+T3_STAGING="$(mktemp -d "$T3_LSP_ROOT/.$T3_TOOL-staging-XXXXXX")"
 trap 'rm -rf "$T3_STAGING"' EXIT
 cat > "$T3_STAGING/$T3_ARCHIVE"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -1295,20 +1352,40 @@ if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
   printf 'Checksum mismatch for uploaded %s.\\n' "$T3_ARCHIVE" >&2
   exit 1
 fi
-tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1
-rm -f "$T3_STAGING/$T3_ARCHIVE"
-printf '%s\\n' "$T3_EXPECTED" > "$T3_STAGING/.lsp-sha256"
-rm -rf "$T3_LSP_DIR"
-mv "$T3_STAGING" "$T3_LSP_DIR"
+case "$T3_ARCHIVE" in
+  *.tar.zst) zstd -dc "$T3_STAGING/$T3_ARCHIVE" | tar -xf - -C "$T3_STAGING" "bundled-lsp/$T3_TOOL" ;;
+  *) tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" "bundled-lsp/$T3_TOOL" ;;
+esac
+T3_NEW="$T3_STAGING/bundled-lsp/$T3_TOOL"
+has_tool "$T3_NEW"
+if [ "$T3_TOOL" = clangd ]; then
+  "$T3_NEW/bin/clangd" --version >/dev/null
+fi
+printf '%s\\n' "$T3_CACHE_SHA" > "$T3_NEW/.lsp-sha256"
+# Only replace this tool, even when extracting a legacy combined archive.
+T3_LOCK="$T3_LSP_ROOT/.$T3_TOOL.lock"
+mkdir "$T3_LOCK"
+cleanup_lsp() {
+  if [ -d "$T3_STAGING/previous" ] && [ ! -e "$T3_TOOL_DIR" ]; then
+    mv "$T3_STAGING/previous" "$T3_TOOL_DIR"
+  fi
+  rmdir "$T3_LOCK"
+  rm -rf "$T3_STAGING"
+}
+trap cleanup_lsp EXIT
+trap 'exit 1' HUP INT PIPE TERM
+if [ -d "$T3_TOOL_DIR" ]; then mv "$T3_TOOL_DIR" "$T3_STAGING/previous"; fi
+mv "$T3_NEW" "$T3_TOOL_DIR"
 `;
 
 const REMOTE_UPLOAD_INSTALL_SCRIPT = `set -eu
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 T3_ARCHIVE=@@T3_ARCHIVE@@
 T3_EXPECTED=@@T3_EXPECTED_SHA256@@
+T3_CACHE_SHA=@@T3_CACHE_SHA256@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] && [ "$(cat "$T3_RUNTIME_DIR/.archive-sha256" 2>/dev/null)" = "$T3_EXPECTED" ]
+  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] && [ "$(cat "$T3_RUNTIME_DIR/.archive-sha256" 2>/dev/null)" = "$T3_CACHE_SHA" ]
 }
 if t3_runtime_ready; then
   cat >/dev/null
@@ -1361,39 +1438,51 @@ if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
   printf 'Checksum mismatch for uploaded %s.\\n' "$T3_ARCHIVE" >&2
   exit 1
 fi
-if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
-  if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T3_TAR_ERROR" >&2
-  else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T3_ARCHIVE" >&2
-  fi
-  exit 1
-fi
+case "$T3_ARCHIVE" in
+  *.tar.zst)
+    if ! T3_TAR_ERROR="$(zstd -dc "$T3_STAGING/$T3_ARCHIVE" 2>&1 | tar -xf - -C "$T3_STAGING" --strip-components=1 2>&1)"; then
+      printf '%s\\n' "$T3_TAR_ERROR" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
+      if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T3_TAR_ERROR" >&2
+      else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$T3_ARCHIVE" >&2
+      fi
+      exit 1
+    fi
+    ;;
+esac
 rm -f "$T3_STAGING/$T3_ARCHIVE"
 if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
   printf 'The uploaded t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2
   exit 1
 fi
 printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
-printf '%s\\n' "$T3_EXPECTED" > "$T3_STAGING/.archive-sha256"
-# Stop any stale managed t3 process running from the previous runtime binary so the
-# subsequent launch starts the upgraded server immediately.
+printf '%s\\n' "$T3_CACHE_SHA" > "$T3_STAGING/.archive-sha256"
+# Only an owned, managed server using this exact runtime can need a restart. Never
+# scan every command line or signal an external server referenced by a stale pid file.
+@@T3_MANAGED_SERVER_RUNNING_SCRIPT@@
+t3_replaced_server() {
+  case "$1" in "" | *[!0-9]* | 0 | 1) return 1 ;; esac
+  MANAGED_ARGS=""
+  managed_server_running "$1" || return 1
+  case "$MANAGED_ARGS" in
+    "$T3_RUNTIME_DIR/t3 serve --host 127.0.0.1 --port "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 T3_OLD_PIDS=""
-for T3_PID_FILE in "$HOME"/.t3/ssh-launch/*/pid "$HOME"/.t3/userdata/ssh-*.pid "$HOME"/.t3/runtime/ssh-*.pid "$HOME"/.t3/ssh-tunnels/*/pid; do
-  if [ -f "$T3_PID_FILE" ]; then
-    T3_OLD_PID="$(cat "$T3_PID_FILE" 2>/dev/null || true)"
-    if [ -n "$T3_OLD_PID" ] && kill -0 "$T3_OLD_PID" 2>/dev/null; then
-      kill "$T3_OLD_PID" 2>/dev/null || true
-      T3_OLD_PIDS="$T3_OLD_PIDS $T3_OLD_PID"
-    fi
+for T3_LAUNCH_DIR in "$HOME"/.t3/ssh-launch/*; do
+  [ -f "$T3_LAUNCH_DIR/pid" ] || continue
+  [ "$(cat "$T3_LAUNCH_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
+  T3_OLD_PID="$(cat "$T3_LAUNCH_DIR/pid" 2>/dev/null || true)"
+  if t3_replaced_server "$T3_OLD_PID"; then
+    kill "$T3_OLD_PID" 2>/dev/null || true
+    T3_OLD_PIDS="$T3_OLD_PIDS $T3_OLD_PID"
   fi
 done
-if command -v ps >/dev/null 2>&1; then
-  for T3_OLD_PID in $(ps -eo pid=,args= 2>/dev/null | awk -v target="$T3_RUNTIME_DIR/t3" 'index($0, target) > 0 { print $1 }'); do
-    if [ "$T3_OLD_PID" != "$$" ]; then
-      kill "$T3_OLD_PID" 2>/dev/null || true
-      T3_OLD_PIDS="$T3_OLD_PIDS $T3_OLD_PID"
-    fi
-  done
-fi
 if [ -n "$T3_OLD_PIDS" ]; then
   T3_STOP_WAITED=0
   while [ "$T3_STOP_WAITED" -lt 20 ]; do
@@ -1409,20 +1498,11 @@ if [ -n "$T3_OLD_PIDS" ]; then
     sleep 0.1
   done
   for T3_OLD_PID in $T3_OLD_PIDS; do
-    if kill -0 "$T3_OLD_PID" 2>/dev/null; then
+    if t3_replaced_server "$T3_OLD_PID"; then
       kill -9 "$T3_OLD_PID" 2>/dev/null || true
     fi
   done
-  sleep 0.2
 fi
-for T3_LAUNCH_DIR in "$HOME"/.t3/ssh-launch/*; do
-  if [ -f "$T3_LAUNCH_DIR/pid" ]; then
-    T3_OLD_PID="$(cat "$T3_LAUNCH_DIR/pid" 2>/dev/null || true)"
-    if [ -n "$T3_OLD_PID" ] && ! kill -0 "$T3_OLD_PID" 2>/dev/null; then
-      rm -f "$T3_LAUNCH_DIR/pid" "$T3_LAUNCH_DIR/port" "$T3_LAUNCH_DIR/managed"
-    fi
-  fi
-done
 rm -rf "$T3_RUNTIME_DIR"
 mv "$T3_STAGING" "$T3_RUNTIME_DIR"
 `;
@@ -1567,13 +1647,15 @@ function buildRemoteUploadInstallScript(input: {
   readonly archiveVersion: string;
   readonly archiveName: string;
   readonly expectedSha256: string;
+  readonly cacheSha256?: string;
 }): string {
   const archiveVersion = input.archiveVersion.trim();
   if (!EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
   const expectedSha256 = input.expectedSha256.trim().toLowerCase();
-  if (!EXACT_SHA256.test(expectedSha256)) {
+  const cacheSha256 = (input.cacheSha256 ?? expectedSha256).trim().toLowerCase();
+  if (!EXACT_SHA256.test(expectedSha256) || !EXACT_SHA256.test(cacheSha256)) {
     throw new SshLaunchError({
       message: "Uploaded remote t3 archive requires a valid SHA-256 digest.",
       stdout: "",
@@ -1581,13 +1663,205 @@ function buildRemoteUploadInstallScript(input: {
   }
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_UPLOAD_INSTALL_SCRIPT, {
+      T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
       T3_ARCHIVE: shellSingleQuote(input.archiveName),
       T3_EXPECTED_SHA256: shellSingleQuote(expectedSha256),
+      T3_CACHE_SHA256: shellSingleQuote(cacheSha256),
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
     }),
   );
 }
+
+// Packaged archives carry a digest so warm connections never read the archive body.
+// The remote verifies the actual bytes. User-supplied paths are always hashed locally.
+const archiveInfo = Effect.fn("ssh/tunnel.archiveInfo")(
+  function* (file: string, bundled: boolean) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const digestService = yield* Digest.Digest;
+    const checksum = bundled
+      ? yield* fileSystem.readFileString(`${file}.sha256`).pipe(Effect.orElseSucceed(() => ""))
+      : "";
+    const size = (yield* fileSystem.stat(file)).size;
+    const sha256 = EXACT_SHA256.test(checksum.trim())
+      ? checksum.trim()
+      : yield* digestService.digestHex(Digest.sha256, yield* fileSystem.readFile(file));
+    return {
+      sha256,
+      size: Number(size),
+      stream: fileSystem.stream(file, { chunkSize: 256 * 1024 }),
+    };
+  },
+  (effect, file) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SshLaunchError({
+            message: `Could not read local SSH archive '${file}'.`,
+            stdout: "",
+            cause,
+          }),
+      ),
+    ),
+);
+
+/** Transcodes a bundled `.tar.zst` to `.tar.gz` in a scoped temp file when the remote host lacks `zstd`. */
+const prepareArchiveTransfer = Effect.fn("ssh/tunnel.prepareArchiveTransfer")(function* (input: {
+  readonly file: string;
+  readonly archiveName: string;
+  readonly cacheSha256: string;
+  readonly size: number;
+  readonly stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
+  readonly remoteHasZstd: boolean;
+}) {
+  if (!input.archiveName.endsWith(".tar.zst") || input.remoteHasZstd) {
+    return {
+      archiveName: input.archiveName,
+      expectedSha256: input.cacheSha256,
+      cacheSha256: input.cacheSha256,
+      size: input.size,
+      stream: input.stream,
+    };
+  }
+  const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
+  const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ssh-zst-gz-" }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SshLaunchError({
+          message: `Could not create temp directory to transcode '${input.file}'.`,
+          stdout: "",
+          cause,
+        }),
+    ),
+  );
+  const gzName = `${input.archiveName.slice(0, -".tar.zst".length)}.tar.gz`;
+  const gzPath = pathService.join(tempDir, gzName);
+  const hash = NodeCrypto.createHash("sha256");
+  yield* Effect.tryPromise({
+    try: async () => {
+      const gzip = NodeZlib.createGzip({ level: 1 });
+      gzip.on("data", (chunk: Buffer) => {
+        hash.update(chunk);
+      });
+      await NodeStreamPromises.pipeline(
+        NodeFS.createReadStream(input.file),
+        NodeZlib.createZstdDecompress(),
+        gzip,
+        NodeFS.createWriteStream(gzPath),
+      );
+    },
+    catch: (cause) =>
+      new SshLaunchError({
+        message: `Could not transcode local SSH archive '${input.file}' to gzip.`,
+        stdout: "",
+        cause,
+      }),
+  });
+  const gzStat = yield* fileSystem.stat(gzPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SshLaunchError({
+          message: `Could not stat transcoded SSH archive '${gzPath}'.`,
+          stdout: "",
+          cause,
+        }),
+    ),
+  );
+  return {
+    archiveName: gzName,
+    expectedSha256: hash.digest("hex"),
+    cacheSha256: input.cacheSha256,
+    size: Number(gzStat.size),
+    stream: fileSystem.stream(gzPath, { chunkSize: 256 * 1024 }),
+  };
+});
+
+export const ensureUploadedRemoteLsp = Effect.fn("ssh/tunnel.ensureUploadedRemoteLsp")(function* (
+  target: DesktopSshEnvironmentTarget,
+  auth: SshAuth.SshAuthOptions,
+  archiveDir: string,
+  serverKey: LspServerKey,
+): Effect.fn.Return<
+  DesktopSshLspResult,
+  SshCommandError | SshInvalidTargetError | SshLaunchError,
+  ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
+> {
+  const tool = shellSingleQuote(serverKey);
+  const { stdout } = yield* runSshCommand(target, {
+    ...auth,
+    remoteCommandArgs: ["sh", "-s"],
+    stdin: applyScriptPlaceholders(REMOTE_LSP_PROBE_SCRIPT, { T3_TOOL: tool }),
+    timeoutMs: SSH_READY_TIMEOUT_MS,
+  });
+  const probe = yield* decodeRemoteJsonOutput(stdout, decodeRemoteLspProbe).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SshLaunchError({
+          message: "SSH language server probe returned unparseable output.",
+          stdout,
+          cause,
+        }),
+    ),
+  );
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const names = [
+    ...(serverKey === "basedpyright"
+      ? ["t3-lsp-basedpyright.tar.zst", "t3-lsp-basedpyright.tar.gz"]
+      : []),
+    ...(probe.platformKey === null
+      ? []
+      : [
+          `t3-lsp-${serverKey}-${probe.platformKey}.tar.zst`,
+          `t3-lsp-${serverKey}-${probe.platformKey}.tar.gz`,
+          `t3-lsp-${probe.platformKey}.tar.zst`,
+          `t3-lsp-${probe.platformKey}.tar.gz`,
+        ]),
+  ];
+  for (const archiveName of names) {
+    const file = path.join(archiveDir, archiveName);
+    if (!(yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false)))) continue;
+    const archive = yield* archiveInfo(file, true);
+    if (probe.installedSha256 === archive.sha256) return "current";
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const transfer = yield* prepareArchiveTransfer({
+          file,
+          archiveName,
+          cacheSha256: archive.sha256,
+          size: archive.size,
+          stream: archive.stream,
+          remoteHasZstd: probe.hasZstd === true,
+        });
+        const install = applyScriptPlaceholders(REMOTE_UPLOAD_LSP_INSTALL_SCRIPT, {
+          T3_TOOL: tool,
+          T3_ARCHIVE: shellSingleQuote(transfer.archiveName),
+          T3_EXPECTED_SHA256: shellSingleQuote(transfer.expectedSha256),
+          T3_CACHE_SHA256: shellSingleQuote(transfer.cacheSha256),
+        });
+        yield* Effect.logInfo("ssh.remoteServer.uploadLsp.start", {
+          ...sshTargetLogFields(target),
+          archiveName: transfer.archiveName,
+          byteLength: transfer.size,
+          expectedSha256: transfer.expectedSha256,
+        });
+        yield* runSshCommand(target, {
+          ...auth,
+          remoteCommandArgs: ["sh", "-c", shellSingleQuote(install)],
+          stdin: transfer.stream,
+          timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+        });
+        yield* Effect.logInfo("ssh.remoteServer.uploadLsp.succeeded", {
+          ...sshTargetLogFields(target),
+          archiveName: transfer.archiveName,
+        });
+      }),
+    );
+    return "uploaded";
+  }
+  return "unavailable";
+});
 
 export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedRemoteRuntime")(
   function* (
@@ -1634,12 +1908,22 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
     if (explicitPath.length > 0) {
       localArchivePath = explicitPath;
     } else if (runner?.uploadArchiveDir?.trim() && probe.platformKey !== null) {
-      const candidate = pathService.join(
-        runner.uploadArchiveDir.trim(),
-        `t3-${archiveVersion}-${probe.platformKey}.tar.gz`,
-      );
-      const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
-      if (exists) localArchivePath = candidate;
+      const archiveDir = runner.uploadArchiveDir.trim();
+      const candidates = [
+        pathService.join(archiveDir, `t3-${archiveVersion}-${probe.platformKey}.tar.zst`),
+        pathService.join(archiveDir, `t3-${archiveVersion}-${probe.platformKey}.tar.gz`),
+        // Windows packages reuse wsl-runtime.tar.gz rather than duplicating a second Linux x64 archive.
+        ...(probe.platformKey === "linux-x64"
+          ? [pathService.resolve(archiveDir, "..", "wsl-runtime.tar.gz")]
+          : []),
+      ];
+      for (const candidate of candidates) {
+        const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
+        if (exists) {
+          localArchivePath = candidate;
+          break;
+        }
+      }
     }
     if (localArchivePath === null) {
       if (!probe.ready) {
@@ -1651,119 +1935,68 @@ export const ensureUploadedRemoteRuntime = Effect.fn("ssh/tunnel.ensureUploadedR
       }
       return { uploaded: false };
     }
-    const digestService = yield* Digest.Digest;
-    let uploadedAny = false;
-
-    if (!(probe.ready && probe.installedSha256 === undefined)) {
-      const archiveBytes = yield* fileSystem.readFile(localArchivePath).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SshLaunchError({
-              message: `Could not read local remote runtime archive '${localArchivePath}'.`,
-              stdout: "",
-              cause,
-            }),
-        ),
-      );
-      const expectedSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, archiveBytes));
-      if (!probe.ready || probe.installedSha256 !== expectedSha256) {
-        const archiveName = pathService.basename(localArchivePath);
-        yield* Effect.logInfo(
-          probe.ready ? "ssh.remoteServer.upload.upgrade.start" : "ssh.remoteServer.upload.start",
-          {
-            ...sshTargetLogFields(target),
-            archiveVersion,
-            archiveName,
-            byteLength: archiveBytes.byteLength,
-            ...(probe.installedSha256 ? { previousSha256: probe.installedSha256 } : {}),
-            expectedSha256,
-          },
-        );
-        yield* runSshCommand(target, {
-          remoteCommandArgs: [
-            "sh",
-            "-c",
-            shellSingleQuote(
-              buildRemoteUploadInstallScript({
+    if (!probe.systemRuntime && !(probe.ready && probe.installedSha256 === undefined)) {
+      const archive = yield* archiveInfo(localArchivePath, !explicitPath);
+      const cacheSha256 = archive.sha256;
+      if (!probe.ready || probe.installedSha256 !== cacheSha256) {
+        const sourceArchiveName = pathService.basename(localArchivePath);
+        const targetArchivePath = localArchivePath;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const transfer = yield* prepareArchiveTransfer({
+              file: targetArchivePath,
+              archiveName: sourceArchiveName,
+              cacheSha256,
+              size: archive.size,
+              stream: archive.stream,
+              remoteHasZstd: probe.hasZstd === true,
+            });
+            yield* Effect.logInfo(
+              probe.ready
+                ? "ssh.remoteServer.upload.upgrade.start"
+                : "ssh.remoteServer.upload.start",
+              {
+                ...sshTargetLogFields(target),
                 archiveVersion,
-                archiveName,
-                expectedSha256,
-              }),
-            ),
-          ],
-          stdin: archiveBytes,
-          timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
-          ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-          ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-          ...(input?.interactiveAuth === undefined
-            ? {}
-            : { interactiveAuth: input.interactiveAuth }),
-        });
-        yield* Effect.logInfo("ssh.remoteServer.upload.succeeded", {
-          ...sshTargetLogFields(target),
-          archiveVersion,
-          archiveName,
-        });
-        uploadedAny = true;
-      }
-    }
-
-    // Upload standalone bundled-lsp archive (clangd + basedpyright) once per host, skipping
-    // on subsequent t3 upgrades when its SHA-256 already matches.
-    if (runner?.uploadArchiveDir?.trim() && probe.platformKey !== null) {
-      const lspArchivePath = pathService.join(
-        runner.uploadArchiveDir.trim(),
-        `t3-lsp-${probe.platformKey}.tar.gz`,
-      );
-      const lspExists = yield* fileSystem
-        .exists(lspArchivePath)
-        .pipe(Effect.orElseSucceed(() => false));
-      if (lspExists) {
-        const lspBytes = yield* fileSystem.readFile(lspArchivePath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new SshLaunchError({
-                message: `Could not read local LSP archive '${lspArchivePath}'.`,
-                stdout: "",
-                cause,
-              }),
-          ),
+                archiveName: transfer.archiveName,
+                byteLength: transfer.size,
+                ...(probe.installedSha256 ? { previousSha256: probe.installedSha256 } : {}),
+                expectedSha256: transfer.expectedSha256,
+              },
+            );
+            yield* runSshCommand(target, {
+              remoteCommandArgs: [
+                "sh",
+                "-c",
+                shellSingleQuote(
+                  buildRemoteUploadInstallScript({
+                    archiveVersion,
+                    archiveName: transfer.archiveName,
+                    expectedSha256: transfer.expectedSha256,
+                    cacheSha256: transfer.cacheSha256,
+                  }),
+                ),
+              ],
+              stdin: transfer.stream,
+              timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+              ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+              ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
+              ...(input?.interactiveAuth === undefined
+                ? {}
+                : { interactiveAuth: input.interactiveAuth }),
+            });
+            yield* Effect.logInfo("ssh.remoteServer.upload.succeeded", {
+              ...sshTargetLogFields(target),
+              archiveVersion,
+              archiveName: transfer.archiveName,
+            });
+          }),
         );
-        const expectedLspSha256 = Hex.encode(yield* digestService.digest(Digest.sha256, lspBytes));
-        if (probe.installedLspSha256 !== expectedLspSha256) {
-          const lspArchiveName = pathService.basename(lspArchivePath);
-          const lspInstallScript = stripTrailingNewlines(
-            applyScriptPlaceholders(REMOTE_UPLOAD_LSP_INSTALL_SCRIPT, {
-              T3_ARCHIVE: shellSingleQuote(lspArchiveName),
-              T3_EXPECTED_SHA256: shellSingleQuote(expectedLspSha256),
-            }),
-          );
-          yield* Effect.logInfo("ssh.remoteServer.uploadLsp.start", {
-            ...sshTargetLogFields(target),
-            lspArchiveName,
-            byteLength: lspBytes.byteLength,
-            expectedLspSha256,
-          });
-          yield* runSshCommand(target, {
-            remoteCommandArgs: ["sh", "-c", shellSingleQuote(lspInstallScript)],
-            stdin: lspBytes,
-            timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
-            ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-            ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-            ...(input?.interactiveAuth === undefined
-              ? {}
-              : { interactiveAuth: input.interactiveAuth }),
-          });
-          yield* Effect.logInfo("ssh.remoteServer.uploadLsp.succeeded", {
-            ...sshTargetLogFields(target),
-            lspArchiveName,
-          });
-          uploadedAny = true;
-        }
+        return { uploaded: true };
       }
     }
 
-    return { uploaded: uploadedAny };
+    return { uploaded: false };
   },
 );
 
@@ -2083,6 +2316,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
+      nonInteractive: yield* SshAuth.NonInteractive,
     }),
     "-o",
     "ExitOnForwardFailure=yes",
@@ -2344,6 +2578,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const tunnelClaims = new Map<string, SshTunnelEntry>();
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
+  const lspLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
 
@@ -2486,6 +2721,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       if (input.authSecret !== null) {
         authSecrets.delete(input.key);
       }
+      if (yield* SshAuth.NonInteractive) {
+        return yield* new SshPasswordPromptError({
+          message: "[ssh_auth_required] Retry to sign in over SSH.",
+        });
+      }
       if (input.promptCount >= 2 || SshAuth.isSshAgentSigningFailure(input.error)) {
         return yield* input.error;
       }
@@ -2505,11 +2745,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     input: SshAuthAttemptInput<T>,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
+    const batchMode = promptService.isAvailable || (yield* SshAuth.NonInteractive);
     const authOptions =
       input.authSecret === null
         ? {
-            batchMode: promptService.isAvailable ? ("yes" as const) : ("no" as const),
-            interactiveAuth: !promptService.isAvailable,
+            batchMode: batchMode ? ("yes" as const) : ("no" as const),
+            interactiveAuth: !batchMode,
           }
         : {
             authSecret: input.authSecret,
@@ -2611,10 +2852,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ),
     );
     tunnels.set(input.key, tunnelEntry);
-    const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const digestService = yield* Digest.Digest;
-    const fileSystemService = yield* FileSystem.FileSystem;
-    const pathService = yield* Path.Path;
+    // The remote server owns live turns across app exits. Only explicit disconnect stops it.
     yield* Scope.addFinalizer(
       entryScope,
       Effect.gen(function* () {
@@ -2623,8 +2861,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           for (const claim of pending.claims) tunnelClaims.delete(claim);
           pendingClaims.delete(tunnelEntry);
         }
-        const stopRemote = tunnels.get(tunnelEntry.key) === tunnelEntry;
-        if (stopRemote) {
+        if (tunnels.get(tunnelEntry.key) === tunnelEntry) {
           tunnels.delete(tunnelEntry.key);
         }
         yield* tunnelEntry.process
@@ -2633,42 +2870,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             forceKillAfter: TUNNEL_SHUTDOWN_TIMEOUT_MS,
           })
           .pipe(Effect.ignore);
-        if (!stopRemote) {
-          return;
-        }
-        yield* Effect.logDebug("ssh.environment.tunnel.finalizer.start", {
-          ...sshTargetLogFields(tunnelEntry.target),
-          key: tunnelEntry.key,
-          localPort: tunnelEntry.localPort,
-          remotePort: tunnelEntry.remotePort,
-        });
-        const authSecret = authSecrets.get(tunnelEntry.key) ?? null;
-        const launcherId = yield* resolveLauncherId;
-        yield* stopRemoteServer(
-          tunnelEntry.target,
-          authSecret === null
-            ? {
-                batchMode: "yes",
-                interactiveAuth: false,
-              }
-            : {
-                authSecret,
-                batchMode: "no",
-                interactiveAuth: true,
-              },
-          launcherId,
-        ).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawnerService),
-          Effect.provideService(Digest.Digest, digestService),
-          Effect.provideService(FileSystem.FileSystem, fileSystemService),
-          Effect.provideService(Path.Path, pathService),
-        );
-        yield* Effect.logDebug("ssh.environment.tunnel.finalizer.succeeded", {
-          ...sshTargetLogFields(tunnelEntry.target),
-          key: tunnelEntry.key,
-          localPort: tunnelEntry.localPort,
-          remotePort: tunnelEntry.remotePort,
-        });
       }).pipe(Effect.ignore),
     );
     yield* Effect.logDebug("ssh.environment.tunnel.create.succeeded", {
@@ -2757,7 +2958,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         remotePort: entry.remotePort,
         cause: readinessExit.cause,
       });
-      // Closing a stale forward must not run the manager-owned remote stop.
       tunnels.delete(key);
       yield* closeTunnelEntry(entry);
     }
@@ -2777,6 +2977,37 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ),
     );
   });
+
+  const ensureLsp: SshEnvironmentManagerShape["ensureLsp"] = Effect.fn("ssh/tunnel.ensureLsp")(
+    function* ({ httpBaseUrl, serverKey }) {
+      // The renderer selects an existing forward, never a host or a local file to upload.
+      const entry = [...tunnels.values()].find(
+        (candidate) => candidate.httpBaseUrl === httpBaseUrl,
+      );
+      if (!entry || !options.resolveCliRunner) return "unavailable" as const;
+      const runner = yield* options.resolveCliRunner;
+      const archiveDir = runner.uploadArchiveDir?.trim();
+      if (!archiveDir || isNodeScriptRunner(runner)) return "unavailable" as const;
+      const { key, target } = entry;
+      return yield* lspLocks.withLock(
+        `${key}\u0000${serverKey}`,
+        Effect.gen(function* () {
+          if (tunnels.get(key) !== entry) return "unavailable" as const;
+          if (!(yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+            return "unavailable" as const;
+          }
+          const resolved = yield* resolveSshTarget(target.alias || target.hostname);
+          if (resolved.hostname !== target.hostname) return "unavailable" as const;
+          return yield* runWithSshAuth({
+            key,
+            target,
+            operation: (auth) => ensureUploadedRemoteLsp(target, auth, archiveDir, serverKey),
+          });
+        }),
+      );
+    },
+    Effect.provideService(SshAuth.NonInteractive, true),
+  );
 
   const ensureEnvironment = Effect.fn("ssh/tunnel.ensureEnvironment")(function* (
     target: DesktopSshEnvironmentTarget,
@@ -2802,6 +3033,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...(target.uploadArchivePath ? { uploadArchivePath: target.uploadArchivePath } : {}),
     };
     const key = targetConnectionKey(resolvedTarget);
+    if (requestOptions?.nonInteractive && key !== targetConnectionKey(target)) {
+      return yield* new SshInvalidTargetError({
+        message: "[ssh_target_changed] The saved SSH alias now points to a different host.",
+      });
+    }
     yield* Effect.logDebug("ssh.environment.target.resolved", {
       ...sshTargetLogFields(resolvedTarget),
       key,
@@ -2878,7 +3114,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             : { reverseProxyPort: entry.reverseProxyPort }),
         };
       }),
-    );
+    ).pipe(Effect.provideService(SshAuth.NonInteractive, requestOptions?.nonInteractive === true));
   });
 
   const disconnectEnvironment = Effect.fn("ssh/tunnel.disconnectEnvironment")(function* (
@@ -2929,6 +3165,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   return SshEnvironmentManager.of({
     ensureEnvironment,
+    ensureLsp,
     finishTunnelClaim,
     disconnectEnvironment,
     closeAllTunnels,

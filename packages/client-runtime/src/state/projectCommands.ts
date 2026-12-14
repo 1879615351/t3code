@@ -116,12 +116,28 @@ export function createProjectEnvironmentAtoms<R, E>(
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
       }),
-    execute: (input) =>
-      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
+    execute: (input, _emit, previous) => {
+      // The query's existing idle cache is already isolated by registry, environment and path.
+      // Validate it on every reopen, including across reconnects. Older hosts return a full read.
+      const cached = Option.getOrNull(previous);
+      const load = request(WS_METHODS.projectsReadFile, {
+        ...input,
+        ifNoneMatch: cached?.revision ?? "",
+      }).pipe(
+        Effect.flatMap((result) => {
+          if (!result.notModified) return Effect.succeed(result);
+          if (!cached?.revision || cached.revision !== result.revision)
+            return request(WS_METHODS.projectsReadFile, { ...input, ifNoneMatch: "" });
+          const { notModified: _, ...metadata } = result;
+          return Effect.succeed({ ...metadata, contents: cached.contents });
+        }),
+      );
+      return fileMetadata.seedAfterRead(load, (result, isCurrent) =>
         result.exists === false
           ? Effect.void
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
-      ),
+      );
+    },
   });
   const projectConcurrency = {
     mode: "serial" as const,

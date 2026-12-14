@@ -12,6 +12,7 @@ import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
 
 import {
@@ -65,6 +66,7 @@ function makeBridge(
   return {
     getClientPlatform: () => "linux",
     getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
     ensureSshEnvironment: async (
       target: DesktopSshEnvironmentTarget,
       ensureOptions?: { issuePairingToken?: boolean; claimTunnel?: boolean },
@@ -271,8 +273,46 @@ describe("desktop SSH pairing", () => {
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
+        issuePairingToken: false,
+        nonInteractive: true,
+      });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
+    }),
+  );
+
+  it.effect("background connects never pair a missing or revoked SSH credential", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const bridge = makeBridge(calls, { savedTokenRejected: true });
+      const input = {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+      };
+      const missing = yield* prepareDesktopSshEnvironment(bridge, input).pipe(Effect.flip);
+      expect(missing).toMatchObject({ reason: "authentication" });
+      expect(calls).toEqual([]);
+      const revoked = yield* prepareDesktopSshEnvironment(bridge, {
+        ...input,
+        bearerToken: "revoked",
+      }).pipe(Effect.flip);
+      expect(revoked).toMatchObject({ reason: "authentication" });
+      expect(calls).toEqual(["ensure", "descriptor", "session"]);
+    }),
+  );
+
+  it.effect("a silent SSH challenge waits for a retry instead of entering the reconnect loop", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error("Error invoking remote method: [ssh_auth_required] Retry to sign in over SSH."),
+      );
+      const error = yield* prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "saved-token",
+      }).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "authentication" });
     }),
   );
 
@@ -287,7 +327,7 @@ describe("desktop SSH pairing", () => {
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
         },
-      );
+      ).pipe(Effect.provideService(EnvironmentSupervisor.AllowSshPrompt, true));
 
       expect(prepared.bearerToken).toBe("bearer-token");
       expect(calls).toEqual(["ensure", "descriptor", "session", "ensure", "descriptor", "token"]);
@@ -307,7 +347,7 @@ describe("desktop SSH pairing", () => {
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
         },
-      );
+      ).pipe(Effect.provideService(EnvironmentSupervisor.AllowSshPrompt, true));
 
       expect(prepared.bearerToken).toBe("bearer-token");
       expect(calls).toEqual(["ensure", "descriptor", "session", "ensure", "descriptor", "token"]);

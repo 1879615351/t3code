@@ -28,6 +28,7 @@ import {
   disconnectSshEnvironment,
   discoverSshHosts,
   ensureSshEnvironment,
+  ensureSshLsp,
   fetchSshEnvironmentDescriptor,
   fetchSshSessionState,
   listSshPortForwards,
@@ -151,6 +152,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(discoverSshHosts);
   yield* ipc.handle(resolveSshHost);
   yield* ipc.handle(ensureSshEnvironment);
+  yield* ipc.handle(ensureSshLsp);
   yield* ipc.handle(listSshPortForwards);
   yield* ipc.handle(addSshPortForward);
   yield* ipc.handle(removeSshPortForward);

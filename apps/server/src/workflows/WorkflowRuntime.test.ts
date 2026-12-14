@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { readWorkflowPlan, workflowPlanSource } from "@t3tools/shared/workflowPlan";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -563,6 +564,81 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
       Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a saved agent plan joins parallel results and resumes only the failed stage before moving on",
+  () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<string>();
+      const prompts: string[] = [];
+      const { runtime } = yield* setup(undefined, undefined, {
+        start: ({ origin, key, prompt }) =>
+          Effect.gen(function* () {
+            prompts.push(prompt);
+            yield* Queue.offer(started, origin.step);
+            return { threadId: origin.step, turnId: key };
+          }),
+        result: ({ threadId, turnId }) =>
+          Effect.gen(function* () {
+            if (threadId.startsWith("1.")) yield* Deferred.await(release);
+            if (threadId === "2.1 Join" && turnId.endsWith("/0")) {
+              return { ending: "stopped" as const, detail: "interrupted", reply: "" };
+            }
+            return { ending: "completed" as const, detail: "", reply: "result " + threadId };
+          }),
+        interrupt: () => Effect.succeed("stopped" as const),
+      });
+      const plan = {
+        name: "Check changes",
+        project: "project",
+        stages: [
+          [
+            { name: "Check", brief: 'Quotes "\n"; throw Error(); //' },
+            { name: "Check", brief: "Inspect" },
+          ],
+          [{ name: "Join", brief: "Combine" }],
+          [{ name: "Finish", brief: "Summarize" }],
+        ],
+      };
+      yield* Effect.gen(function* () {
+        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const workflows = yield* Workflows.Workflows;
+        const source = workflowPlanSource(plan);
+        assert.deepStrictEqual(yield* definitions.save("agents.ts", source), {
+          changed: true,
+          problems: [],
+        });
+        assert.deepStrictEqual(readWorkflowPlan(source), plan);
+        assert.isNull(readWorkflowPlan(source.replace("T3.agent(", "T3.agent.try(")));
+
+        const { runId } = yield* workflows.start(
+          plan.name,
+          {},
+          { idempotencyKey: "first", version: 1 },
+        );
+        assert.sameMembers(
+          [yield* Queue.take(started), yield* Queue.take(started)],
+          ["1.1 Check", "1.2 Check"],
+        );
+        yield* Deferred.succeed(release, undefined);
+        const paused = yield* workflows.waitFor(runId, (row) => row.status === "paused");
+        assert.isNull(paused.resumesAt);
+        assert.lengthOf(prompts, 3);
+        assert.include(prompts[2]!, "result 1.1 Check");
+        assert.include(prompts[2]!, "result 1.2 Check");
+        yield* workflows.resume(runId);
+        yield* workflows.waitFor(runId, (row) => row.status === "completed");
+        assert.lengthOf(prompts, 5);
+        assert.equal(prompts[3], prompts[2]);
+        assert.include(prompts[4]!, "result 2.1 Join");
+      }).pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(

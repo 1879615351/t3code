@@ -69,35 +69,36 @@ export function useSshLocalAgentProxySync(environmentId: EnvironmentId | null): 
     }
     let cancelled = false;
     let inFlight = false;
-    const syncProxy = async () => {
+    const register = async () => {
+      const minted = await runAtomCommand(
+        appAtomRegistry,
+        remoteWorkspaceEnvironment.mintLocalAgentProxyToken,
+        {
+          environmentId: primaryEnvironmentId,
+          input: {},
+        },
+      );
+      if (cancelled || minted._tag !== "Success" || minted.value.providers.length === 0) {
+        return;
+      }
+      await runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerLocalAgentProxy, {
+        environmentId,
+        input: {
+          proxyBaseUrl: `http://127.0.0.1:${reverseProxyPort}`,
+          proxyToken: minted.value.token,
+          ...(remoteHttpBaseUrl ? { remoteHttpBaseUrl } : {}),
+          ...(remoteBearerToken ? { remoteBearerToken } : {}),
+          ...(remoteLabel ? { remoteLabel } : {}),
+          providers: minted.value.providers,
+        },
+      });
+    };
+    const syncProxy = () => {
       if (cancelled || inFlight) return;
       inFlight = true;
-      try {
-        const minted = await runAtomCommand(
-          appAtomRegistry,
-          remoteWorkspaceEnvironment.mintLocalAgentProxyToken,
-          {
-            environmentId: primaryEnvironmentId,
-            input: {},
-          },
-        );
-        if (cancelled || minted._tag !== "Success" || minted.value.providers.length === 0) {
-          return;
-        }
-        await runAtomCommand(appAtomRegistry, remoteWorkspaceEnvironment.registerLocalAgentProxy, {
-          environmentId,
-          input: {
-            proxyBaseUrl: `http://127.0.0.1:${reverseProxyPort}`,
-            proxyToken: minted.value.token,
-            ...(remoteHttpBaseUrl ? { remoteHttpBaseUrl } : {}),
-            ...(remoteBearerToken ? { remoteBearerToken } : {}),
-            ...(remoteLabel ? { remoteLabel } : {}),
-            providers: minted.value.providers,
-          },
-        });
-      } finally {
+      return register().finally(() => {
         inFlight = false;
-      }
+      });
     };
     void syncProxy();
     const handleResume = () => {

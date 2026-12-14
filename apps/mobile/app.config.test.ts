@@ -19,6 +19,26 @@ async function loadConfig(variant: string | undefined) {
   return (await import("./app.config.ts")).default;
 }
 
+it("allows phone rotation and keeps iPad multitasking in preview builds", async () => {
+  vi.stubEnv("T3_SHOWCASE_CAPTURE_BUILD", undefined);
+  const config = await loadConfig("preview");
+  expect(config.orientation).toBe("default");
+  expect(config.ios?.requireFullScreen).toBe(false);
+  expect(config.ios?.infoPlist?.UISupportedInterfaceOrientations).toEqual([
+    "UIInterfaceOrientationPortrait",
+    "UIInterfaceOrientationLandscapeLeft",
+    "UIInterfaceOrientationLandscapeRight",
+  ]);
+  const buildProps = config.plugins?.find(
+    (plugin): plugin is [string, { android?: Record<string, unknown> }] =>
+      Array.isArray(plugin) && plugin[0] === "expo-build-properties",
+  );
+  expect(buildProps?.[1].android?.enableMinifyInReleaseBuilds).toBe(true);
+  expect(buildProps?.[1].android?.enableShrinkResourcesInReleaseBuilds).toBe(true);
+  expect(buildProps?.[1].android?.enablePngCrunchInReleaseBuilds).toBe(true);
+  expect(config.plugins).toContain("./plugins/withAndroidReleaseOptimization.cjs");
+});
+
 it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",

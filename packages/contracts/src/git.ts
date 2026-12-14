@@ -232,6 +232,8 @@ const VcsStatusLocalShape = {
   hasPrimaryRemote: Schema.Boolean,
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
+  // Also identifies a detached HEAD. Null for an unborn branch, absent on older servers.
+  headOid: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   hasWorkingTreeChanges: Schema.Boolean,
   workingTree: Schema.Struct({
     // Absolute worktree root on the environment that every files[].path is
@@ -247,6 +249,8 @@ const VcsStatusLocalShape = {
     filesOmitted: Schema.optional(Schema.Boolean),
     fileCount: Schema.optional(NonNegativeInt),
     filesDigest: Schema.optional(TrimmedNonEmptyString),
+    // Staging changes the index without changing the working tree's diff against HEAD.
+    indexDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),

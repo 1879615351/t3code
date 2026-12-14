@@ -117,6 +117,16 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 - From a right-panel tab, choose **Open in main view** to promote it.
 - On mobile, they open in the inspector where available, or full screen otherwise.
 
+## Switch conversations in the IDE
+
+The chat dock keeps the focused conversation visible as you resize it. When space is limited, the other split pane, pinned tabs and recently used conversations get priority. Drag tabs within their pinned or unpinned group to set the order. Double-click the divider to restore the default width for this project.
+
+Select **Open conversations** (the arrow or **+N** beside the tabs) to search by title, draft text or parent conversation. **Enter** opens the first match. A dot on the arrow indicates a hidden conversation waiting for input, a failure or work in progress. Select **History** to reopen an older conversation.
+
+Use the **+** button for a new independent thread. Use **New side chat** in the list for a question attached to the current parent. Right-click a tab or use its actions menu in the list to pin, rename, split or close it. A tab rename is a local label. Select **Close split** in the list to return to one pane.
+
+Closing the window, hiding the dock or switching to a tool keeps the side chat and its unsent draft on this device. Return to the same project and parent conversation to continue. Closing the side chat tab removes it from the open list. An unused side chat can then be discarded. For a side chat with sent messages, use **History** to open it again.
+
 ## Pop a thread out into its own window (beta)
 
 In the desktop app, enable **Settings → Labs → Thread pop-out windows**, then right-click a thread in the sidebar and choose **Pop out into window**. The chat opens in its own window, so you can keep it on another screen while you work in the main window.

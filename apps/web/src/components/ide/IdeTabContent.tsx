@@ -1,11 +1,15 @@
 import type {
   EnvironmentId,
+  ScopedThreadRef,
   LspCodeAction,
   LspLocation,
   LspPosition,
   LspRange,
   LspServerKey,
+  VcsStatusResult,
 } from "@t3tools/contracts";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { AsyncResult } from "effect/reactivity";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { EditorView } from "@codemirror/view";
@@ -24,7 +28,7 @@ import {
   WholeWordIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   changeFileSaveSession,
@@ -51,18 +55,17 @@ import { toastManager } from "~/components/ui/toast";
 import { Toggle } from "~/components/ui/toggle";
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useIdeLayout } from "./useIdePanels";
 import { type IdeDiffSide, type IdeTabSpec, useIdeWorkspaceStore } from "~/ideWorkspaceStore";
 import { isMacPlatform } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { projectEnvironment } from "~/state/projects";
 import { reviewEnvironment } from "~/state/review";
+import { useEnvironmentQuerySelector } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
 
-import {
-  CodeMirrorDiffView,
-  type IdeDiffNavigation,
-  type IdeDiffProgress,
-} from "./editor/CodeMirrorDiffView";
+import type { IdeDiffNavigation, IdeDiffProgress } from "./editor/CodeMirrorDiffView";
 import { CodeMirrorEditor } from "./editor/CodeMirrorEditor";
 import {
   type IdeGitBlameLine,
@@ -85,7 +88,6 @@ import {
   type IdeSelectionSource,
 } from "./ideAgentActions";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import ChatMarkdown from "~/components/ChatMarkdown";
 import { fileMarkdownBaseDir } from "~/components/files/FileMarkdownPreview";
 import {
   IdeCsvTableView,
@@ -98,8 +100,19 @@ import {
   isIdeMarkdownPath,
 } from "./IdeDataPreview";
 import { IdeLspInstallBanner } from "./IdeLspControls";
-import { shortRef } from "./idePaths";
+import { type IdeGitFolder, ideGitFile, shortRef } from "./idePaths";
+import { useVisiblePoll } from "./useVisiblePoll";
 import { setIdeCursor } from "./ideCursorStore";
+import { agentReviewExtension } from "./editor/cmAgentReview";
+
+const ChatMarkdown = lazy(() => import("~/components/ChatMarkdown"));
+const CodeMirrorDiffView = lazy(() =>
+  import("./editor/CodeMirrorDiffView").then((m) => ({ default: m.CodeMirrorDiffView })),
+);
+const IdeAgentReview = lazy(() =>
+  import("./IdeAgentReview").then((m) => ({ default: m.IdeAgentReview })),
+);
+import type { useIdeAgentActivity } from "./IdeAgentActivity";
 import { useIdeFile, useIdeFileAtRef } from "./useIdeFile";
 import {
   type IdeWorkspaceLspState,
@@ -118,16 +131,17 @@ import {
 } from "./useIdeLsp";
 
 export interface IdeTabContext {
+  readonly agent: ReturnType<typeof useIdeAgentActivity>["activity"];
+  readonly agentThread: ScopedThreadRef | null;
+  readonly checkpoint: ReturnType<typeof useIdeAgentActivity>["checkpoint"];
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
+  readonly gitFolders: readonly IdeGitFolder[];
   readonly workspaceKey: string;
   readonly workspaceRevision: string | null;
   readonly dark: boolean;
-  readonly composerDraftTarget: ComposerThreadTarget;
-  /** Null when the thread cannot start a side chat; `sideChatUnavailableReason` says why. */
+  readonly onChatAction: (action: string | ((target: ComposerThreadTarget) => void)) => void;
   readonly onAskInSideChat: ((draft: string) => void) | null;
-  readonly sideChatUnavailableReason: string | null;
-  readonly onFocusComposer: () => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
   readonly lsp: IdeWorkspaceLspState;
   readonly dismissedInstallServers: ReadonlySet<LspServerKey>;
@@ -171,7 +185,7 @@ function ReadOnlyBanner(props: { readonly children: ReactNode }) {
   );
 }
 
-/** The editor's selection bar, wired to the thread's side chat and composer. */
+/** The editor's selection bar, wired to the focused chat composer. */
 function useSelectionActions(
   context: IdeTabContext,
   read: () => { readonly source: IdeSelectionSource; readonly contents: string },
@@ -187,26 +201,19 @@ function useSelectionActions(
     editShortcut: mac ? "⌘I" : "Ctrl+I",
   }));
   const ask = useStableCallback((selection: IdeEditorSelection) => {
-    if (context.onAskInSideChat) {
-      context.onAskInSideChat(ideSelectionDraft(read().source, selection));
-    } else {
-      toastManager.add({
-        type: "info",
-        title: gt`Side chat unavailable`,
-        description: context.sideChatUnavailableReason ?? undefined,
-      });
-    }
+    context.onChatAction(ideSelectionDraft(read().source, selection));
   });
   const addToComposer = useStableCallback((selection: IdeEditorSelection, instruction: string) => {
     const { source, contents } = read();
-    addIdeSelectionToComposer({
-      target: context.composerDraftTarget,
-      source,
-      selection,
-      fileContents: contents,
-      instruction,
-    });
-    context.onFocusComposer();
+    context.onChatAction((target) =>
+      addIdeSelectionToComposer({
+        target,
+        source,
+        selection,
+        fileContents: contents,
+        instruction,
+      }),
+    );
   });
   const addToChat = useStableCallback((selection: IdeEditorSelection) =>
     addToComposer(selection, ""),
@@ -562,13 +569,17 @@ function IdeFileBlameSync(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
+  readonly workspaceRevision: string | null;
   readonly editorView: EditorView | null;
 }) {
   const result = useAtomValue(
-    reviewEnvironment.fileBlame({
-      environmentId: props.environmentId,
-      input: { cwd: props.cwd, relativePath: props.relativePath },
-    }),
+    revisionedQuery(
+      reviewEnvironment.fileBlame({
+        environmentId: props.environmentId,
+        input: { cwd: props.cwd, relativePath: props.relativePath },
+      }),
+      props.workspaceRevision,
+    ),
   );
   const blame = selectEnvironmentQueryData(result) ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes git blame ranges into the mounted CodeMirror view
@@ -608,10 +619,11 @@ function IdeFileTab(props: {
     isImage ? null : relativePath,
     context.workspaceRevision,
   );
+  const gitFile = ideGitFile(cwd, context.gitFolders, relativePath);
   const headFile = useIdeFileAtRef(
     environmentId,
-    cwd,
-    relativePath,
+    gitFile.cwd,
+    gitFile.path,
     "HEAD",
     context.workspaceRevision,
   );
@@ -620,7 +632,7 @@ function IdeFileTab(props: {
   const reveal = useRevealFor(workspaceKey, tab.id);
   const selectionActions = useSelectionActions(context, () => ({
     source: { path: relativePath },
-    contents: getProjectFileContents(environmentId, cwd, relativePath) ?? "",
+    contents: file.contents ?? "",
   }));
   const lsp = useIdeLspForFile(context, relativePath, editorView);
   const handleBlameClick = useStableCallback((blame: IdeGitBlameLine) => {
@@ -630,6 +642,7 @@ function IdeFileTab(props: {
     context.onOpenWorkingDiff(relativePath, lineNumber);
   });
   const [gitExtensions] = useState(() => [
+    agentReviewExtension,
     ideGitGutterExtension(handleGutterHunkClick),
     ideGitBlameExtension(handleBlameClick),
   ]);
@@ -646,28 +659,22 @@ function IdeFileTab(props: {
     updateGitBlameState(editorView, false, null);
   }, [editorView, showInlineBlame]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tails remote/local .log files every 2 seconds while Follow mode is enabled
-  useEffect(() => {
-    if (!isLog || !followLog) return;
-    const readAtom = projectEnvironment.readFile({
-      environmentId,
-      input: { cwd, relativePath, allowMissing: true },
-    });
-    const poll = () => {
-      appAtomRegistry.refresh(readAtom);
-      if (editorView) {
-        const endPos = editorView.state.doc.length;
+  useVisiblePoll(
+    isLog && followLog ? JSON.stringify([environmentId, cwd, relativePath]) : null,
+    2_000,
+    () => {
+      appAtomRegistry.refresh(
+        projectEnvironment.readFile({
+          environmentId,
+          input: { cwd, relativePath, allowMissing: true },
+        }),
+      );
+      if (editorView)
         editorView.dispatch({
-          effects: EditorView.scrollIntoView(endPos, { y: "end" }),
+          effects: EditorView.scrollIntoView(editorView.state.doc.length, { y: "end" }),
         });
-      }
-    };
-    poll();
-    const timer = window.setInterval(poll, 2_000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [isLog, followLog, environmentId, cwd, relativePath, editorView]);
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches LSP inlay hints for the open file and pushes them into CodeMirror decorations
   useEffect(() => {
@@ -710,7 +717,7 @@ function IdeFileTab(props: {
   ]);
 
   const handleChange = (next: string) => {
-    if (next === getProjectFileContents(environmentId, cwd, relativePath)) return;
+    if (next === file.contents) return;
     setProjectFileQueryData(environmentId, cwd, relativePath, next);
     changeFileSaveSession(saveTarget, next);
     useIdeWorkspaceStore.getState().keepTab(workspaceKey, tab.id);
@@ -796,11 +803,17 @@ function IdeFileTab(props: {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {editorView && context.agent ? (
+        <Suspense fallback={null}>
+          <IdeAgentReview context={context} path={relativePath} view={editorView} file={file} />
+        </Suspense>
+      ) : null}
       {showInlineBlame ? (
         <IdeFileBlameSync
           environmentId={environmentId}
-          cwd={cwd}
-          relativePath={relativePath}
+          cwd={gitFile.cwd}
+          relativePath={gitFile.path}
+          workspaceRevision={context.workspaceRevision}
           editorView={editorView}
         />
       ) : null}
@@ -832,13 +845,13 @@ function IdeFileTab(props: {
           >
             <T>View diff</T>
           </Button>
-          {context.onAskInSideChat ? (
+          {context.onChatAction ? (
             <Button
               size="micro"
               variant="ghost"
               className="shrink-0"
               onClick={() =>
-                context.onAskInSideChat?.(
+                context.onChatAction(
                   ideExplainBlameDraft(
                     relativePath,
                     selectedBlame.line,
@@ -971,14 +984,16 @@ function IdeFileTab(props: {
         </div>
       ) : isMarkdown && markdownMode === "preview" ? (
         <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto bg-background">
-          <ChatMarkdown
-            text={maskMarkdownFrontmatter(file.contents)}
-            cwd={cwd}
-            imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
-            environmentId={environmentId}
-            workspaceMutationId={context.workspaceRevision}
-            className="mx-auto max-w-4xl px-6 py-5"
-          />
+          <Suspense fallback={<TabLoading />}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(file.contents)}
+              cwd={cwd}
+              imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
+              environmentId={environmentId}
+              workspaceMutationId={context.workspaceRevision}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </Suspense>
         </div>
       ) : isMarkdown && markdownMode === "split" ? (
         <div className="flex min-h-0 flex-1">
@@ -1005,14 +1020,16 @@ function IdeFileTab(props: {
             />
           </div>
           <div className="scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-auto bg-background">
-            <ChatMarkdown
-              text={maskMarkdownFrontmatter(file.contents)}
-              cwd={cwd}
-              imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
-              environmentId={environmentId}
-              workspaceMutationId={context.workspaceRevision}
-              className="mx-auto max-w-3xl px-5 py-4"
-            />
+            <Suspense fallback={<TabLoading />}>
+              <ChatMarkdown
+                text={maskMarkdownFrontmatter(file.contents)}
+                cwd={cwd}
+                imageBaseDir={fileMarkdownBaseDir(cwd, relativePath)}
+                environmentId={environmentId}
+                workspaceMutationId={context.workspaceRevision}
+                className="mx-auto max-w-3xl px-5 py-4"
+              />
+            </Suspense>
           </div>
         </div>
       ) : (
@@ -1154,38 +1171,42 @@ function IdeFileTab(props: {
               </button>
             </>
           ) : null}
-          {context.onAskInSideChat ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
-              onClick={() => {
-                const { view, position } = lsp.editorContextMenu!;
-                lsp.setEditorContextMenu(null);
-                const sel = view.state.selection.main;
-                const startLine = view.state.doc.lineAt(sel.from).number;
-                const endLine = view.state.doc.lineAt(sel.to).number;
-                const lineNum = sel.empty ? position.line + 1 : startLine;
-                const text = sel.empty
-                  ? view.state.doc.line(Math.max(1, Math.min(lineNum, view.state.doc.lines))).text
-                  : view.state.sliceDoc(sel.from, sel.to);
-                context.onAskInSideChat?.(
-                  ideSelectionDraft(
-                    { path: relativePath },
-                    {
-                      startLine: sel.empty ? lineNum : startLine,
-                      endLine: sel.empty ? lineNum : endLine,
-                      text,
-                    },
-                  ),
-                );
-              }}
-            >
-              <span>
-                <T>Ask Agent</T>
-              </span>
-            </button>
-          ) : null}
+          {[
+            { label: gt`Ask Agent`, ask: context.onChatAction },
+            { label: gt`Ask in side chat`, ask: context.onAskInSideChat },
+          ].map(({ label, ask }) =>
+            ask ? (
+              <button
+                key={label}
+                type="button"
+                role="menuitem"
+                className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1 text-left hover:bg-accent"
+                onClick={() => {
+                  const { view, position } = lsp.editorContextMenu!;
+                  lsp.setEditorContextMenu(null);
+                  const sel = view.state.selection.main;
+                  const startLine = view.state.doc.lineAt(sel.from).number;
+                  const endLine = view.state.doc.lineAt(sel.to).number;
+                  const lineNum = sel.empty ? position.line + 1 : startLine;
+                  const text = sel.empty
+                    ? view.state.doc.line(Math.max(1, Math.min(lineNum, view.state.doc.lines))).text
+                    : view.state.sliceDoc(sel.from, sel.to);
+                  ask(
+                    ideSelectionDraft(
+                      { path: relativePath },
+                      {
+                        startLine: sel.empty ? lineNum : startLine,
+                        endLine: sel.empty ? lineNum : endLine,
+                        text,
+                      },
+                    ),
+                  );
+                }}
+              >
+                <span>{label}</span>
+              </button>
+            ) : null,
+          )}
         </div>
       ) : null}
       {lsp.renamePrompt ? (
@@ -1244,10 +1265,11 @@ function IdeReadOnlyTab(props: {
     shouldReadLocalFallback ? path : null,
     null,
   );
+  const gitFile = ideGitFile(context.cwd, context.gitFolders, path);
   const revision = useIdeFileAtRef(
     context.environmentId,
-    context.cwd,
-    ref === null ? null : path,
+    gitFile.cwd,
+    ref === null ? null : gitFile.path,
     ref,
     context.workspaceRevision,
   );
@@ -1386,14 +1408,16 @@ function IdeReadOnlyTab(props: {
         </div>
       ) : isMarkdown && markdownPreviewMode ? (
         <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto bg-background">
-          <ChatMarkdown
-            text={maskMarkdownFrontmatter(file.contents)}
-            cwd={effectiveCwd}
-            imageBaseDir={effectiveCwd}
-            environmentId={effectiveEnvironmentId}
-            workspaceMutationId={context.workspaceRevision}
-            className="mx-auto max-w-4xl px-6 py-5"
-          />
+          <Suspense fallback={<TabLoading />}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(file.contents)}
+              cwd={effectiveCwd}
+              imageBaseDir={effectiveCwd}
+              environmentId={effectiveEnvironmentId}
+              workspaceMutationId={context.workspaceRevision}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </Suspense>
         </div>
       ) : isCsv && csvTableMode ? (
         <div className="min-h-0 flex-1">
@@ -1431,10 +1455,11 @@ function useDiffSide(context: IdeTabContext, side: IdeDiffSide | null) {
     side !== null && side.ref === null ? side.path : null,
     context.workspaceRevision,
   );
+  const gitFile = ideGitFile(context.cwd, context.gitFolders, side?.path ?? "");
   const revision = useIdeFileAtRef(
     context.environmentId,
-    context.cwd,
-    side !== null && side.ref !== null ? side.path : null,
+    gitFile.cwd,
+    side !== null && side.ref !== null ? gitFile.path : null,
     side?.ref ?? null,
     context.workspaceRevision,
   );
@@ -1458,7 +1483,12 @@ function IdeDiffTab(props: {
   const { context, tab } = props;
   const gt = useGT();
   const { environmentId, cwd } = context;
-  const layout = useIdeWorkspaceStore((state) => state.diffLayout);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const narrow = useIdeLayout(panel) === "phone";
+  // A small diff can also be one half of a desktop split. Keep that override local.
+  const [narrowLayout, setNarrowLayout] = useState<"split" | "unified">("unified");
+  const preferredLayout = useIdeWorkspaceStore((state) => state.diffLayout);
+  const layout = narrow ? narrowLayout : preferredLayout;
   const ignoreWhitespace = useIdeWorkspaceStore((state) => state.diffIgnoreWhitespace);
   const base = useDiffSide(context, tab.base);
   const head = useDiffSide(context, tab.head);
@@ -1490,8 +1520,8 @@ function IdeDiffTab(props: {
   const ready = base.contents !== null && head.contents !== null;
   const error = base.error ?? head.error;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border/60 px-2 text-3xs">
+    <div ref={setPanel} className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1 text-3xs pointer-coarse:[&_button]:min-h-8 pointer-coarse:[&_button]:min-w-8">
         <SharedTooltipTrigger
           label={path}
           render={<span className="min-w-0 truncate text-muted-foreground" />}
@@ -1609,9 +1639,11 @@ function IdeDiffTab(props: {
               variant="ghost"
               aria-label={layout === "split" ? gt`Show inline` : gt`Show side by side`}
               onClick={() =>
-                useIdeWorkspaceStore
-                  .getState()
-                  .setDiffLayout(layout === "split" ? "unified" : "split")
+                narrow
+                  ? setNarrowLayout(layout === "split" ? "unified" : "split")
+                  : useIdeWorkspaceStore
+                      .getState()
+                      .setDiffLayout(layout === "split" ? "unified" : "split")
               }
             />
           }
@@ -1630,31 +1662,64 @@ function IdeDiffTab(props: {
         ) : !ready ? (
           <TabLoading />
         ) : (
-          <CodeMirrorDiffView
-            ref={navigationRef}
-            path={path}
-            original={base.contents ?? ""}
-            modified={head.contents ?? ""}
-            editable={editablePath !== null}
-            layout={layout}
-            ignoreWhitespace={ignoreWhitespace}
-            dark={context.dark}
-            modifiedExtensions={selectionActions}
-            onChange={handleChange}
-            onSave={() => flushFileSaveSession(saveTarget)}
-            onProgressChange={setProgress}
-          />
+          <Suspense fallback={<TabLoading />}>
+            <CodeMirrorDiffView
+              ref={navigationRef}
+              path={path}
+              original={base.contents ?? ""}
+              modified={head.contents ?? ""}
+              editable={editablePath !== null}
+              layout={layout}
+              ignoreWhitespace={ignoreWhitespace}
+              dark={context.dark}
+              modifiedExtensions={selectionActions}
+              onChange={handleChange}
+              onSave={() => flushFileSaveSession(saveTarget)}
+              onProgressChange={setProgress}
+            />
+          </Suspense>
         )}
       </div>
     </div>
   );
 }
 
+function checkoutRevision(status: AsyncResult.AsyncResult<VcsStatusResult, unknown>) {
+  const data = AsyncResult.getOrElse(status, () => null);
+  return data?.isRepo ? JSON.stringify([data.refName, data.headOid]) : null;
+}
+
 export function IdeTabContent(props: {
   readonly context: IdeTabContext;
   readonly tab: IdeTabSpec;
 }) {
-  const { context, tab } = props;
+  const { tab, context: workspace } = props;
+  const livePath =
+    tab.kind === "file"
+      ? tab.relativePath
+      : tab.kind === "diff"
+        ? [tab.head, tab.base].find((side) => side && (side.ref === null || side.ref === "HEAD"))
+            ?.path
+        : undefined;
+  const checkout = useEnvironmentQuerySelector(
+    livePath
+      ? vcsEnvironment.status({
+          environmentId: workspace.environmentId,
+          input: {
+            cwd: ideGitFile(workspace.cwd, workspace.gitFolders, livePath).cwd,
+            includeRemote: false,
+          },
+        })
+      : null,
+    checkoutRevision,
+  );
+  const context =
+    checkout === null
+      ? workspace
+      : {
+          ...workspace,
+          workspaceRevision: JSON.stringify([workspace.workspaceRevision, checkout]),
+        };
   switch (tab.kind) {
     case "file":
       return <IdeFileTab key={tab.id} context={context} tab={tab} />;

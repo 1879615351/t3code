@@ -247,8 +247,13 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
 };
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    composerDebouncedStorage.flush();
+  const flushDrafts = () => composerDebouncedStorage.flush();
+  window.addEventListener("beforeunload", flushDrafts);
+  // Some browsers and desktop windows skip beforeunload. Save the last keystrokes even
+  // when the pane is backgrounded before the normal debounce has had a chance to run.
+  window.addEventListener("pagehide", flushDrafts);
+  window.document?.addEventListener("visibilitychange", () => {
+    if (window.document.hidden) flushDrafts();
   });
 }
 
@@ -600,6 +605,8 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      /** Another IDE tab may still own the previous empty draft. */
+      retainPreviousDraft?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -3053,6 +3060,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
             // Keep populated drafts unmapped: sidebar rows still expose them when a new draft is opened.
             if (
+              !options?.retainPreviousDraft &&
               previousThreadKeyForLogicalProject &&
               previousThreadKeyForLogicalProject !== draftId &&
               !isComposerThreadKeyInUse(

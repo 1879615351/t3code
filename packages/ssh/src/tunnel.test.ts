@@ -12,6 +12,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -685,15 +686,25 @@ describe("ssh tunnel scripts", () => {
       expectedPromptAttempts: [],
     },
     {
+      name: "waits for an explicit retry instead of prompting while warming a saved connection",
+      stderr: "julius@devbox: Permission denied (publickey,password).\r\n",
+      expectedPromptAttempts: [],
+      nonInteractive: true,
+    },
+    {
       name: "asks for a password when the server rejects every key",
       stderr: "julius@devbox: Permission denied (publickey,password).\r\n",
       expectedPromptAttempts: [1],
     },
-  ])("$name", ({ stderr, expectedPromptAttempts }) =>
+  ])("$name", ({ stderr, expectedPromptAttempts, nonInteractive }) =>
     Effect.gen(function* () {
       const promptAttempts: Array<number> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.succeed(
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (nonInteractive && !commandArgs(command).includes("-G")) {
+          assert.include(commandArgs(command), "StrictHostKeyChecking=yes");
+          assert.include(commandArgs(command), "BatchMode=yes");
+        }
+        return Effect.succeed(
           commandArgs(command).includes("-G")
             ? makeSuccessfulProcess("")
             : {
@@ -701,8 +712,8 @@ describe("ssh tunnel scripts", () => {
                 exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
                 stderr: Stream.make(new TextEncoder().encode(stderr)),
               },
-        ),
-      );
+        );
+      });
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -724,18 +735,23 @@ describe("ssh tunnel scripts", () => {
       );
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        if (nonInteractive) {
+          const changed = yield* manager
+            .ensureEnvironment({ ...target, hostname: "previous.example.test" }, { nonInteractive })
+            .pipe(Effect.flip);
+          assert.include(changed.message, "[ssh_target_changed]");
+        }
         const result = yield* Effect.result(
-          manager.ensureEnvironment({
-            alias: "devbox",
-            hostname: "devbox",
-            username: null,
-            port: null,
-          }),
+          manager.ensureEnvironment(target, nonInteractive ? { nonInteractive } : undefined),
         );
         assert.isTrue(Result.isFailure(result));
         assert.deepEqual(promptAttempts, expectedPromptAttempts);
         if (Result.isFailure(result)) {
-          if (expectedPromptAttempts.length === 0) {
+          if (nonInteractive) {
+            assert.instanceOf(result.failure, SshPasswordPromptError);
+            assert.include(result.failure.message, "[ssh_auth_required]");
+          } else if (expectedPromptAttempts.length === 0) {
             assert.instanceOf(result.failure, SshCommandError);
             if (isSshCommandError(result.failure)) {
               assert.equal(result.failure.stderr, stderr);
@@ -762,6 +778,7 @@ describe("ssh tunnel scripts", () => {
         let launches = 0;
         let tunnels = 0;
         let stops = 0;
+        let closedTunnels = 0;
         let remoteRunning = false;
         const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
         const spawner = ChildProcessSpawner.make((command) =>
@@ -775,7 +792,9 @@ describe("ssh tunnel scripts", () => {
               return makeSuccessfulProcess("");
             }
             if (args.includes("-N")) {
-              const tunnel = makeRunningProcess(() => undefined);
+              const tunnel = makeRunningProcess(() => {
+                if (isTarget) closedTunnels++;
+              });
               if (isTarget && ++tunnels === 1 && stalledStep === "local tunnel") {
                 return {
                   ...tunnel,
@@ -849,6 +868,10 @@ describe("ssh tunnel scripts", () => {
           Effect.provide(layer),
           Effect.scoped,
         );
+        // App exit closes the new forward without undoing remote work after reconnection.
+        assert.equal(closedTunnels, 2);
+        assert.equal(stops, 1);
+        assert.isTrue(remoteRunning);
       }),
   );
 
@@ -1514,7 +1537,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
   );
 
   it.live(
-    "uploads a local archive over ssh when the remote runtime is missing, then skips it once installed",
+    "uploads the SSH runtime once and deploys each language tool on demand over a live tunnel",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1537,10 +1560,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           .pipe(Effect.flatMap((proc) => proc.exitCode));
         assert.strictEqual(Number(tarExit), 0);
 
+        // Give the local shell the same platform as the fixture on every test host.
+        yield* fs.writeFileString(
+          `${root}/uname`,
+          '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+        );
+        yield* fs.chmod(`${root}/uname`, 0o755);
         const sshAsLocalShell = ChildProcessSpawner.make((command) => {
           if (command._tag !== "StandardCommand" || command.command !== "ssh") {
             return realSpawner.spawn(command);
           }
+          if (command.args.includes("-G"))
+            return Effect.succeed(makeSuccessfulProcess("hostname devbox\n"));
+          if (command.args.includes("-N"))
+            return Effect.succeed(makeRunningProcess(() => undefined));
+          if (launchStateKey(command))
+            return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
           const remoteArgs = command.args.slice(command.args.indexOf("--") + 2);
           // Remote command args passed via shellSingleQuote are stripped of outer single quotes
           // when executed directly without a remote sshd login shell layer.
@@ -1553,7 +1588,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           return realSpawner.spawn(
             ChildProcess.make(remote, rest, {
               ...command.options,
-              env: { PATH: process.env.PATH ?? "", HOME: home },
+              env: { PATH: `${root}:${process.env.PATH ?? ""}`, HOME: home },
               extendEnv: false,
             }),
           );
@@ -1583,6 +1618,272 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           Effect.provide(layer),
         );
         assert.isFalse(second.uploaded);
+
+        // A packaged app ships sidecars for the runtime and the optional language tools.
+        // Warm connections should read only their checksums, never either archive body.
+        const digest = yield* fs.readFileString(
+          `${home}/.t3/runtime/versions/0.9.9/.archive-sha256`,
+        );
+        yield* fs.writeFileString(archivePath + ".sha256", digest);
+        const bundle = `${root}/bundle/bundled-lsp`;
+        const installed = `${home}/.t3/runtime/bundled-lsp`;
+        const clangdPath = `${root}/t3-lsp-clangd-linux-x64.tar.gz`;
+        const pythonPath = `${root}/t3-lsp-basedpyright.tar.gz`;
+        const legacyPath = `${root}/t3-lsp-linux-x64.tar.gz`;
+        yield* fs.makeDirectory(`${bundle}/clangd/bin`, { recursive: true });
+        yield* fs.makeDirectory(`${bundle}/basedpyright`, { recursive: true });
+        yield* fs.writeFileString(`${bundle}/clangd/bin/clangd`, "#!/bin/sh\nexit 0\n");
+        yield* fs.chmod(`${bundle}/clangd/bin/clangd`, 0o755);
+        yield* fs.writeFileString(`${bundle}/basedpyright/langserver.index.js`, "python");
+        const pack = Effect.fn("test.packLsp")(function* (file: string, folder: string) {
+          const tar = yield* realSpawner.spawn(
+            ChildProcess.make("tar", ["-czf", file, "-C", `${root}/bundle`, folder]),
+          );
+          assert.strictEqual(Number(yield* tar.exitCode), 0);
+          const sha = yield* (yield* Digest.Digest).digestHex(
+            Digest.sha256,
+            yield* fs.readFile(file),
+          );
+          yield* fs.writeFileString(file + ".sha256", sha + "\n");
+          return sha;
+        });
+        const clangdSha = yield* pack(clangdPath, "bundled-lsp/clangd");
+        const pythonSha = yield* pack(pythonPath, "bundled-lsp/basedpyright");
+        const legacySha = yield* pack(legacyPath, "bundled-lsp");
+
+        const packaged = { archiveVersion: "0.9.9", uploadArchiveDir: root };
+        const runtime = SshTunnel.ensureUploadedRemoteRuntime(target, undefined, packaged);
+        const clangd = SshTunnel.ensureUploadedRemoteLsp(target, {}, root, "clangd");
+        const python = SshTunnel.ensureUploadedRemoteLsp(target, {}, root, "basedpyright");
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const { httpBaseUrl } = yield* manager.ensureEnvironment(target);
+          assert.isFalse(yield* fs.exists(installed));
+          const ensure = manager.ensureLsp({ httpBaseUrl, serverKey: "basedpyright" });
+          const simultaneous = yield* Effect.all([ensure, ensure], { concurrency: "unbounded" });
+          assert.sameMembers(simultaneous, ["uploaded", "current"]);
+          assert.isFalse(yield* fs.exists(`${installed}/clangd`));
+          assert.strictEqual(
+            yield* manager.ensureLsp({ httpBaseUrl, serverKey: "clangd" }),
+            "uploaded",
+          );
+          yield* manager.closeAllTunnels;
+          assert.strictEqual(yield* ensure, "unavailable");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layer,
+              Layer.succeed(HttpClient.HttpClient, testHttpClient),
+              Layer.succeed(NetService.NetService, testNetService),
+              SshAuth.SshPasswordPrompt.disabledLayer,
+              SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(packaged) }),
+            ),
+          ),
+        );
+        const readMarker = (tool: string) =>
+          fs
+            .readFileString(`${installed}/${tool}/.lsp-sha256`)
+            .pipe(Effect.map((sha) => sha.trim()));
+        assert.strictEqual(yield* readMarker("basedpyright"), pythonSha);
+        assert.strictEqual(yield* readMarker("clangd"), clangdSha);
+
+        const reads: string[] = [];
+        const [warm, warmClangd, warmPython] = yield* Effect.all([runtime, clangd, python]).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFile: (path) => {
+              reads.push(path);
+              return fs.readFile(path);
+            },
+            stream: (path, options) =>
+              Stream.suspend(() => {
+                reads.push(path);
+                return fs.stream(path, options);
+              }),
+          }),
+          Effect.provide(layer),
+        );
+        assert.isFalse(warm.uploaded);
+        assert.strictEqual(warmClangd, "current");
+        assert.strictEqual(warmPython, "current");
+        assert.deepStrictEqual(reads, []);
+
+        // A corrupt update must leave both working tools untouched.
+        yield* fs.writeFileString(clangdPath + ".sha256", "0".repeat(64));
+        const failure = yield* clangd.pipe(Effect.provide(layer), Effect.flip);
+        assert.match(failure.message, /Checksum mismatch/);
+        assert.strictEqual(yield* readMarker("clangd"), clangdSha);
+        assert.strictEqual(yield* readMarker("basedpyright"), pythonSha);
+
+        // An older desktop bundle can supply a missing tool without reverting the other one.
+        yield* fs.remove(clangdPath);
+        yield* fs.remove(`${installed}/clangd/bin/clangd`);
+        yield* fs.writeFileString(`${installed}/.lsp-sha256`, legacySha);
+        assert.strictEqual(yield* clangd.pipe(Effect.provide(layer)), "uploaded");
+        assert.strictEqual(yield* readMarker("clangd"), legacySha);
+        assert.strictEqual(yield* readMarker("basedpyright"), pythonSha);
+        yield* fs.remove(`${installed}/clangd/.lsp-sha256`);
+        assert.strictEqual(yield* clangd.pipe(Effect.provide(layer)), "current");
+
+        yield* fs.writeFileString(
+          `${root}/uname`,
+          '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n',
+        );
+        assert.strictEqual(yield* clangd.pipe(Effect.provide(layer)), "unavailable");
+        assert.strictEqual(yield* python.pipe(Effect.provide(layer)), "current");
+        // A matching system installation also wins over a configured custom archive.
+        yield* fs.copyFile(`${bundleRoot}/t3`, `${root}/t3`);
+        yield* fs.chmod(`${root}/t3`, 0o755);
+        const system = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, {
+          ...runner,
+          uploadArchivePath: `${root}/absent.tar.gz`,
+        }).pipe(Effect.provide(layer));
+        assert.isFalse(system.uploaded);
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "uploads compact .tar.zst runtime and LSP archives with transparent gzip fallback when remote lacks zstd",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-zst-upload-" });
+        const home = `${root}/home`;
+        const bundleRoot = `${root}/bundle/t3-0.9.9-linux-x64`;
+        const lspBundleRoot = `${root}/lsp-bundle/bundled-lsp/basedpyright`;
+        yield* fs.makeDirectory(home, { recursive: true });
+        yield* fs.makeDirectory(bundleRoot, { recursive: true });
+        yield* fs.makeDirectory(lspBundleRoot, { recursive: true });
+        yield* fs.writeFileString(
+          `${bundleRoot}/t3`,
+          '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "t3 v0.9.9"; exit 0; fi\nexit 0\n',
+        );
+        yield* fs.chmod(`${bundleRoot}/t3`, 0o755);
+        yield* fs.writeFileString(`${lspBundleRoot}/langserver.index.js`, "python-zst");
+        // Fake uname for linux-x64 and a minimal bin dir WITHOUT zstd so we exercise the fallback path.
+        const noZstdBin = `${root}/bin-no-zstd`;
+        yield* fs.makeDirectory(noZstdBin, { recursive: true });
+        yield* fs.writeFileString(
+          `${noZstdBin}/uname`,
+          '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
+        );
+        yield* fs.chmod(`${noZstdBin}/uname`, 0o755);
+        for (const tool of [
+          "sh",
+          "tar",
+          "gzip",
+          "sha256sum",
+          "cat",
+          "rm",
+          "mv",
+          "mkdir",
+          "mktemp",
+          "cut",
+          "printf",
+          "sleep",
+          "kill",
+          "rmdir",
+        ]) {
+          const resolved = yield* realSpawner
+            .string(ChildProcess.make("sh", ["-c", `command -v ${tool}`]))
+            .pipe(Effect.orElseSucceed(() => ""));
+          const binPath = resolved.trim();
+          if (binPath && (yield* fs.exists(binPath))) {
+            yield* fs.symlink(binPath, `${noZstdBin}/${tool}`).pipe(Effect.ignore);
+          }
+        }
+
+        const NodeZlib = yield* Effect.promise(() => import("node:zlib"));
+        const packZst = Effect.fn("test.packZst")(function* (
+          sourceDir: string,
+          entry: string,
+          outPath: string,
+        ) {
+          const rawTar = `${outPath}.tar`;
+          const tar = yield* realSpawner.spawn(
+            ChildProcess.make("tar", ["-cf", rawTar, "-C", sourceDir, entry]),
+          );
+          assert.strictEqual(Number(yield* tar.exitCode), 0);
+          const compressed = NodeZlib.zstdCompressSync(yield* fs.readFile(rawTar));
+          yield* fs.writeFile(outPath, compressed);
+          yield* fs.remove(rawTar);
+          const sha = yield* (yield* Digest.Digest).digestHex(Digest.sha256, compressed);
+          yield* fs.writeFileString(`${outPath}.sha256`, `${sha}\n`);
+          return sha;
+        });
+
+        const runtimeZst = `${root}/t3-0.9.9-linux-x64.tar.zst`;
+        const pythonZst = `${root}/t3-lsp-basedpyright.tar.zst`;
+        const runtimeSha = yield* packZst(`${root}/bundle`, "t3-0.9.9-linux-x64", runtimeZst);
+        const pythonSha = yield* packZst(
+          `${root}/lsp-bundle`,
+          "bundled-lsp/basedpyright",
+          pythonZst,
+        );
+
+        const sshAsLocalShell = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand" || command.command !== "ssh") {
+            return realSpawner.spawn(command);
+          }
+          const remoteArgs = command.args.slice(command.args.indexOf("--") + 2);
+          const [remote = "sh", ...rest] = remoteArgs.map((word) => {
+            const text = String(word);
+            return text.startsWith("'") && text.endsWith("'")
+              ? text.slice(1, -1).replaceAll("'\\''", "'")
+              : text;
+          });
+          return realSpawner.spawn(
+            ChildProcess.make(remote, rest, {
+              ...command.options,
+              env: { PATH: noZstdBin, HOME: home },
+              extendEnv: false,
+            }),
+          );
+        });
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
+        );
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
+        const runner: SshTunnel.RemoteT3RunnerOptions = {
+          archiveVersion: "0.9.9",
+          uploadArchiveDir: root,
+        };
+
+        const first = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          Effect.provide(layer),
+        );
+        assert.isTrue(first.uploaded);
+        assert.strictEqual(
+          (yield* fs.readFileString(`${home}/.t3/runtime/versions/0.9.9/.archive-sha256`)).trim(),
+          runtimeSha,
+        );
+        // Second call sees the cached zst SHA-256 and skips upload & transcoding.
+        const second = yield* SshTunnel.ensureUploadedRemoteRuntime(target, undefined, runner).pipe(
+          Effect.provide(layer),
+        );
+        assert.isFalse(second.uploaded);
+
+        assert.strictEqual(
+          yield* SshTunnel.ensureUploadedRemoteLsp(target, {}, root, "basedpyright").pipe(
+            Effect.provide(layer),
+          ),
+          "uploaded",
+        );
+        assert.strictEqual(
+          (yield* fs.readFileString(
+            `${home}/.t3/runtime/bundled-lsp/basedpyright/.lsp-sha256`,
+          )).trim(),
+          pythonSha,
+        );
+        assert.strictEqual(
+          yield* SshTunnel.ensureUploadedRemoteLsp(target, {}, root, "basedpyright").pipe(
+            Effect.provide(layer),
+          ),
+          "current",
+        );
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

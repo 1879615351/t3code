@@ -97,3 +97,18 @@ describe("deriveWorkspacePaneLayout", () => {
     },
   );
 });
+
+it.each([
+  { width: 932, height: 430, split: false },
+  { width: 1194, height: 834, split: true },
+  { width: 660, height: 812, split: false },
+])("keeps the conversation usable in a short or inset native window: %j", ({ split, ...size }) => {
+  const nativeMetrics = {
+    ...size,
+    horizontalSizeClass: "regular" as const,
+    verticalBarEdge: "none" as const,
+    safeArea: { top: 0, bottom: 20, left: 48, right: 48 },
+    reservedRegions: [],
+  };
+  expect(deriveLayout({ ...size, nativeMetrics, nativeWorkspace: true }).usesSplitView).toBe(split);
+});

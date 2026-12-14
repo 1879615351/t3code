@@ -14,6 +14,7 @@ import type {
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
   matchesScheduledTaskScope,
+  recurringTaskTemplate,
   scheduleFromDraft,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
@@ -116,6 +117,24 @@ const legacyTask: ScheduledTask = {
   lastRunError: null,
   runCount: 0,
 };
+
+it("reuses a schedule without retargeting the new task or copying execution privileges", () => {
+  const template = recurringTaskTemplate(legacyTask);
+  const target = taskToDraft({
+    ...legacyTask,
+    projectId: second.id,
+    runtimeMode: "approval-required",
+    schedule: { type: "fixed_time", timeOfDay: "08:00" },
+  });
+  const draft = { ...target, editingId: null, ...template };
+  expect(scheduleFromDraft(draft)).toEqual(legacyTask.schedule);
+  expect(draft.editingId).toBeNull();
+  expect(draft.projectId).toBe(second.id);
+  expect(draft.runtimeMode).toBe("approval-required");
+  expect(
+    recurringTaskTemplate({ ...legacyTask, schedule: { type: "webhook", signature: null } }),
+  ).toBeNull();
+});
 
 describe("fixed-time scheduled tasks", () => {
   it("keeps a fixed run time and rejects a cleared one", () => {

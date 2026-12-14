@@ -50,7 +50,11 @@ export interface IdeRevealRequest {
 
 interface IdeWorkspaceStore {
   readonly mode: IdeMode;
+  /** Shared by conversation routes in the current window. */
+  readonly compactChat: boolean;
+  readonly setCompactChat: (visible: boolean) => void;
   /** Null when the side panel is collapsed. */
+  readonly problemsOpen: boolean;
   readonly railView: IdeRailView | null;
   readonly diffLayout: IdeDiffLayout;
   readonly diffIgnoreWhitespace: boolean;
@@ -188,7 +192,10 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
   persist(
     (set) => ({
       mode: "chat",
+      compactChat: false,
+      setCompactChat: (compactChat) => set({ compactChat }),
       railView: "explorer",
+      problemsOpen: false,
       diffLayout: "split",
       diffIgnoreWhitespace: false,
       showInlineBlame: true,
@@ -199,11 +206,17 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       splitRatio: 0.5,
       byWorkspace: {},
       reveal: null,
-      toggleMode: () => set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide" })),
-      setMode: (mode) => set({ mode }),
+      toggleMode: () =>
+        set((state) => ({ mode: state.mode === "ide" ? "chat" : "ide", compactChat: false })),
+      setMode: (mode) => set({ mode, compactChat: false }),
       toggleRailView: (view) =>
-        set((state) => ({ railView: state.railView === view ? null : view })),
-      showRailView: (view) => set({ railView: view }),
+        set((state) =>
+          view === "problems"
+            ? { problemsOpen: !state.problemsOpen }
+            : { railView: state.railView === view ? null : view },
+        ),
+      showRailView: (view) =>
+        set(view === "problems" ? { problemsOpen: true } : { railView: view }),
       setDiffLayout: (diffLayout) => set({ diffLayout }),
       setDiffIgnoreWhitespace: (diffIgnoreWhitespace) => set({ diffIgnoreWhitespace }),
       toggleInlineBlame: () => set((state) => ({ showInlineBlame: !state.showInlineBlame })),
@@ -336,9 +349,16 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<typeof current> | undefined;
+        return saved?.railView === "problems"
+          ? { ...current, ...saved, railView: "explorer", problemsOpen: true }
+          : { ...current, ...saved };
+      },
       partialize: ({
         mode,
         railView,
+        problemsOpen,
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,
@@ -351,6 +371,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
       }) => ({
         mode,
         railView,
+        problemsOpen,
         diffLayout,
         diffIgnoreWhitespace,
         showInlineBlame,

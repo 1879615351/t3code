@@ -46,6 +46,10 @@ it("rereads the Uncommitted list when Git status reports a commit no mutation ma
   read(status(0));
   await Promise.resolve();
   expect(reads).toBe(2);
+  // A fast-forward or an amend can leave both the branch and the working tree unchanged.
+  read({ ...status(0), headOid: "a".repeat(40) });
+  await Promise.resolve();
+  expect(reads).toBe(3);
   dirty();
 });
 it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same totals", async () => {

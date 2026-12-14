@@ -10,6 +10,17 @@ Turn on **Settings → Labs → Workflows** on the server that will run them (or
 
 ## Create a workflow
 
+On web or desktop, choose **Open workflows** from the command palette or **Workflows** in **Settings → Scheduled tasks**. Select **New workflow**, pick a project and enter a name. Start with the parallel review template or write your own steps.
+
+- **Add parallel agent** runs another agent in the same stage. All agents use the project's default model, permissions and checkout.
+- **Add next stage** waits for the previous stage to finish and passes all its replies to each new agent.
+- **Save as template** keeps a definition on this server. **Save and run** also starts it. Under **Definitions**, choose **Run or reuse** to run it again or edit a copy under a new name.
+- If an agent fails after its built-in retry, the workflow pauses. In **All runs**, select the paused run, inspect its thread and choose **Resume** to retry the failed step or **Cancel** to stop the run. Completed steps are kept.
+
+For a single scheduled prompt, use **Settings → Scheduled tasks → New task → Use a template**. Choose a preset or an existing recurring task. You can edit the name, prompt and schedule before saving. The new task keeps its own project, destination and permissions.
+
+### Write a workflow in TypeScript
+
 Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
 
 - **With an agent (recommended)**: Copy the [`t3-workflows` skill](https://github.com/pingdotgg/t3code/blob/main/skills/t3-workflows/SKILL.md) into your agent's skills folder (e.g. `~/.claude/skills/` or `~/.agents/skills/`) and describe what you want.

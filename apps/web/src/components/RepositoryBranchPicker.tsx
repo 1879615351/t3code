@@ -21,13 +21,12 @@ import { ComboboxTrigger } from "./ui/combobox";
 const hasStatusSnapshot = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag !== "Initial";
 
-export function WorktreeBaseBranchPicker({
+export function RepositoryBranchPicker({
   environmentId,
   cwd,
   value,
   onValueChange,
-  startFromOrigin,
-  onStartFromOriginChange,
+  originControl,
   disabled = false,
   id,
 }: {
@@ -35,13 +34,14 @@ export function WorktreeBaseBranchPicker({
   cwd: string | null;
   value: string;
   onValueChange: (branch: string) => void;
-  startFromOrigin: boolean;
-  onStartFromOriginChange: (checked: boolean) => void;
+  /** Present only when picking a base for a new worktree. */
+  originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void };
   disabled?: boolean;
   id?: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const startFromOrigin = originControl?.checked ?? false;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   if (disabled && open) {
@@ -84,16 +84,18 @@ export function WorktreeBaseBranchPicker({
   );
   const selectedRef =
     listedSelectedRef ?? selectedRefQuery.data?.refs.find((branch) => branch.name === value);
-  const label = resolveBranchTriggerLabel(
-    {
-      activeWorktreePath: null,
-      effectiveEnvMode: "worktree",
-      resolvedActiveBranch: value || null,
-      resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
-      startFromOrigin,
-    },
-    messages,
-  );
+  const label = originControl
+    ? resolveBranchTriggerLabel(
+        {
+          activeWorktreePath: null,
+          effectiveEnvMode: "worktree",
+          resolvedActiveBranch: value || null,
+          resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
+          startFromOrigin,
+        },
+        messages,
+      )
+    : value || "HEAD";
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
   const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
@@ -127,6 +129,10 @@ export function WorktreeBaseBranchPicker({
     setOpen(next);
     if (!next) setQuery("");
   };
+  const selectRef = (name: string) => {
+    handleOpenChange(false);
+    if (!disabled && (originControl || name !== value)) onValueChange(name);
+  };
   return (
     <BranchPicker
       items={items}
@@ -136,37 +142,32 @@ export function WorktreeBaseBranchPicker({
       onQueryChange={setQuery}
       open={open}
       onOpenChange={handleOpenChange}
-      onSelectItem={(name) => {
-        onValueChange(name);
-        handleOpenChange(false);
-      }}
+      onSelectItem={selectRef}
       hasNextPage={hasNextPage}
       isFetchingNextPage={branches.isFetchingNextPage}
       onLoadNext={branches.loadNext}
       statusText={statusText}
       isLoadingRefs={branches.isLoadingFirstPage}
-      originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
+      originControl={originControl}
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
         return branch ? (
           <BranchPickerRefItem
-            branch={branch}
+            branch={originControl ? branch : { ...branch, current: branch.name === value }}
             projectCwd={cwd}
             index={index}
-            onClick={() => {
-              onValueChange(branch.name);
-              handleOpenChange(false);
-            }}
+            onClick={() => selectRef(branch.name)}
           />
         ) : null;
       }}
     >
       <ComboboxTrigger
         id={id}
+        aria-label={originControl ? undefined : gt`Branch: ${{ branch: label }}`}
         disabled={disabled || !cwd}
         render={<Button variant="outline" size="sm" />}
-        className="w-full justify-between "
+        className="w-full min-w-0 justify-between"
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <MiddleTruncate value={label} className="flex-1 text-left" />

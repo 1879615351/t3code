@@ -150,6 +150,7 @@ import {
   parseScopedThreadKey,
   scopedThreadKey,
   scopeProjectRef,
+  scopedProjectKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
@@ -217,16 +218,19 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
+  type RightPanelSurface,
+  hostRightPanel,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { useThreadPopout } from "../threadPopoutStore";
 import { useIdeWorkspaceStore } from "../ideWorkspaceStore";
+import { isChatSurface, useIdeLayout, useIdePanels } from "./ide/useIdePanels";
+import { IdeConversationTabs } from "./ide/IdeConversationTabs";
 import { useSshLocalAgentProxySync } from "./ide/useSshLocalAgentProxySync";
-import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "../hooks/useResizableWidth";
-import { RightPanelResizeHandle } from "./preview/RightPanelResizeHandle";
 import { Spinner } from "./ui/spinner";
 
 const LazyIdeWorkspace = lazy(() => import("./ide/IdeWorkspace"));
@@ -302,6 +306,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   composerDraftHasUserContent,
+  type ComposerThreadTarget,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -445,7 +450,7 @@ import {
   hasCompactableConversation,
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useComposerHandleContext } from "../composerHandleContext";
+import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import {
@@ -521,7 +526,7 @@ type ChatViewProps =
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
-      embedded?: never;
+      embedded?: SideChatParentPanel;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -678,6 +683,7 @@ export default function ChatView(props: ChatViewProps) {
         });
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
+  const sideChatComposer = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
@@ -1328,17 +1334,12 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const ideMode = useIdeWorkspaceStore((state) => state.mode);
-  useSshLocalAgentProxySync(environmentId);
+  useSshLocalAgentProxySync(embedded ? null : environmentId);
   const ideCwd = workspacePath ?? null;
-  const ideAvailable = !embedded && ideCwd !== null && !prefersPlanSidebarSheet;
+  const ideAvailable = !embedded && ideCwd !== null;
   const ideActive = ideAvailable && ideMode === "ide";
-  const { width: ideChatWidth, handlers: ideChatResizeHandlers } = useResizableWidth({
-    storageKey: "t3code:ide-chat-width",
-    defaultWidth: 420,
-    minWidth: 320,
-    maxWidth: 680,
-    edge: "left",
-  });
+  const ideLayout = useIdeLayout(ideActive ? workspaceLayoutElement : null);
+  const compactIde = ideActive && ideLayout !== "wide";
   const toggleIdeModeStable = useStableCallback(() => {
     if (!ideAvailable) return;
     useIdeWorkspaceStore.getState().toggleMode();
@@ -1346,12 +1347,10 @@ export default function ChatView(props: ChatViewProps) {
   const activeRightPanelKind = useRightPanelStore((state) =>
     selectActiveRightPanel(state.byThreadKey, activeThreadRef),
   );
-  const diffOpen = activeRightPanelKind === "diff";
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet =
-    (prefersPlanSidebarSheet || ideActive) && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -1369,8 +1368,48 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-  const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
+  const ide = useIdePanels(
+    ideActive ? activeThreadKey : null,
+    rightPanelState.surfaces,
+    ideActive ? activeRightPanelSurface : null,
+    compactIde,
+  );
+  const [toolHost, setToolHost] = useState<HTMLDivElement | null>(null);
+  const splitComposer = useRef<ChatComposerHandle | null>(null);
+  const splitRef =
+    ideActive && ide.split && ide.split !== threadId
+      ? scopeThreadRef(environmentId, ide.split)
+      : null;
+  const splitShell = useQuietThreadShell(splitRef);
+  const splitPoppedOut = useThreadPopout(splitRef) !== undefined;
+  const splitDraft = useComposerDraftStore((store) =>
+    splitRef && !splitShell ? store.getDraftIdByRef(splitRef) : null,
+  );
+  const splitSession = useComposerDraftStore((store) =>
+    splitDraft ? store.getDraftSession(splitDraft) : null,
+  );
+  const splitTarget =
+    splitRef &&
+    !splitPoppedOut &&
+    activeProjectRef &&
+    ((splitShell?.projectId === activeProjectRef.projectId &&
+      !splitShell.archivedAt &&
+      !splitShell.deletedAt) ||
+      (splitSession?.projectId === activeProjectRef.projectId && !splitSession.promotedTo))
+      ? (splitDraft ?? splitRef)
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route panel actions from the second conversation back to the shared workspace
+  useEffect(() => {
+    if (!splitTarget || !splitRef || !activeThreadRef) return;
+    return hostRightPanel(splitRef, activeThreadRef);
+  }, [splitTarget, splitRef, activeThreadRef]);
+  const selectedToolKind = ideActive ? ide.tool?.kind : activeRightPanelKind;
+  const diffOpen = selectedToolKind === "diff";
+  const previewPanelOpen = selectedToolKind === "preview" && browserAvailable;
+  const ideDockHidden = ideActive && ide.hidden;
+  const ideConversation = ideActive && !ide.chat && !ideDockHidden;
+  const dockOpen = ideActive ? !ideDockHidden : rightPanelOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -1378,18 +1417,22 @@ export default function ChatView(props: ChatViewProps) {
     surfaces: rightPanelState.surfaces,
   };
   const rightPanelPresence = usePanelPresence(
-    rightPanelOpen && activeThreadRef !== null,
+    rightPanelOpen && activeThreadRef !== null && !embedded,
     rightPanelPresenceValue,
-    panelAnimationsActive,
+    panelAnimationsActive && !ideActive,
     activeThreadKey,
     panelAnimationDurationMs,
   );
-  const rightPanelPresent = rightPanelPresence.present;
+  const rightPanelPresent = ideActive ? dockOpen : rightPanelPresence.present;
   const rightPanelControlsInPanel =
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
-  const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
-  const renderedRightPanelSurface = rightPanelPresence.value?.activeSurface ?? null;
-  const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
+  const rightPanelControlsAtRoot = !ideActive && rightPanelPresent && !shouldUsePlanSidebarSheet;
+  const renderedRightPanelSurface = ideActive
+    ? ide.tool
+    : (rightPanelPresence.value?.activeSurface ?? null);
+  const renderedRightPanelSurfaces = ideActive
+    ? rightPanelState.surfaces.filter((s) => !isChatSurface(s))
+    : (rightPanelPresence.value?.surfaces ?? []);
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
@@ -1397,8 +1440,9 @@ export default function ChatView(props: ChatViewProps) {
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
-    !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
+    !embedded && !ideActive && canMaximizeRightPanel && rightPanelState.maximized === true;
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
+  const conversationHidden = rightPanelMaximized || (ideActive && !ideConversation);
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
@@ -2035,6 +2079,16 @@ export default function ChatView(props: ChatViewProps) {
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
+  const newIdeConversationStable = useStableCallback(() => {
+    if (!activeProjectRef || !canOperateThread) return;
+    const worktreePath = activeThread?.worktreePath ?? null;
+    void handleNewThread(activeProjectRef, {
+      newTab: true,
+      worktreePath,
+      envMode: worktreePath ? "worktree" : "local",
+      branch: gitStatusQuery.data?.refName ?? null,
+    });
+  });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = useOwnerWindow().document;
@@ -2298,6 +2352,7 @@ export default function ChatView(props: ChatViewProps) {
     runShellCommandStable,
     splitPanelTerminalStable,
     splitPanelTerminalVerticalStable,
+    createNewTerminalStable,
     toggleTerminalVisibilityStable,
     shortcuts: terminalShortcuts,
   } = useChatTerminalActions({
@@ -2454,7 +2509,8 @@ export default function ChatView(props: ChatViewProps) {
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
-    enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    enabled:
+      settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !ideActive && !embedded,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -2483,6 +2539,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [canMaximizeRightPanel, routeThreadRef]);
   const {
     closeSurface: closeRightPanelSurface,
+    closeBackgroundChat,
     closeSelectedSurfaces: closeSelectedRightPanelSurfaces,
     closeOtherSurfaces: closeOtherRightPanelSurfacesStable,
     closeSurfacesToRight: closeRightPanelSurfacesToRightStable,
@@ -2849,7 +2906,7 @@ export default function ChatView(props: ChatViewProps) {
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
-    toggleRightPanelStable,
+    toggleRightPanelStable: toggleSurfacePanelStable,
     toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
@@ -2876,6 +2933,23 @@ export default function ChatView(props: ChatViewProps) {
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
+  });
+  const revealConversationStable = useStableCallback(() => {
+    if (!ideActive) return;
+    if (activeThreadRef) useRightPanelStore.getState().selectIdeParent(activeThreadRef);
+    ide.showParent();
+  });
+  const focusIdeConversationStable = useStableCallback(() => {
+    revealConversationStable();
+    scheduleComposerFocusStable();
+  });
+  const toggleRightPanelStable = useStableCallback(() => {
+    if (!ideActive) return toggleSurfacePanelStable();
+    ide.toggle();
+  });
+  const toggleWorkspaceTerminalStable = useStableCallback(() => {
+    if (compactIde) ide.showWorkspace();
+    toggleTerminalVisibilityStable();
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
@@ -3213,7 +3287,7 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: inMainWindow && isPreviewFocused(),
       previewOpen: previewPanelOpen,
-      rightPanelOpen,
+      rightPanelOpen: ideActive ? !!ide.tool || (!!ide.chat && !ide.hidden) : rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
       composerFocus:
@@ -3250,7 +3324,10 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
-    if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
+    const surface = ideActive
+      ? (ide.tool ?? (ide.hidden ? null : ide.chat))
+      : activeRightPanelSurface;
+    if (surface) closeRightPanelSurface(surface);
   });
 
   useChatShortcuts({
@@ -3271,8 +3348,18 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "rightPanel.toggle": () => toggleRightPanelStable(),
+      ...(ideActive
+        ? {
+            "diff.toggle": () => {
+              if (diffOpen) ide.showEditor();
+              else addDiffSurfaceStable();
+            },
+          }
+        : {}),
       "rightPanel.close": ({ event }) => {
-        if (!activeRightPanelSurface) return false;
+        if (ideActive ? !(ide.tool || (!ide.hidden && ide.chat)) : !activeRightPanelSurface)
+          return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
       },
       "thread.copyReference": ({ event }) => {
@@ -3281,6 +3368,7 @@ export default function ChatView(props: ChatViewProps) {
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
+        revealConversationStable();
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
@@ -3400,9 +3488,46 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
-  const ideAskInSideChatStable = useStableCallback((draft: string) => {
-    sideChat.openDraft(draft);
-  });
+  const ideAskInSideChatStable = useStableCallback((draft: string) => sideChat.openDraft(draft));
+  const ideChatActionStable = useStableCallback(
+    (action: string | ((target: ComposerThreadTarget) => void)) => {
+      const secondary = ide.secondary && !!splitTarget;
+      const handle = secondary ? splitComposer : ide.chat ? sideChatComposer : composerRef;
+      const composer = handle.current;
+      const target = secondary
+        ? splitTarget
+        : ide.chat?.kind === "thread"
+          ? scopeThreadRef(environmentId, ide.chat.threadId)
+          : ide.chat
+            ? null
+            : baseComposerDraftTarget;
+      ide.reveal();
+      // Never fall back to a different draft when a pane is loading or answering a question.
+      if (
+        canOperateThread &&
+        target &&
+        composer &&
+        composer.getAttachmentTargetKey() === composerTargetKey(target)
+      ) {
+        const { prompt, answeringPendingUserInput } = composer.getSendContext();
+        if (!answeringPendingUserInput) {
+          if (typeof action === "function") {
+            action(target);
+            requestAnimationFrame(() => {
+              if (handle.current === composer) composer.focusAtEnd();
+            });
+            return;
+          }
+          if (composer.insertTextAtEnd(prompt ? `\n\n${action}` : action)) return;
+        }
+      }
+      toastManager.add({
+        type: "info",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+    },
+  );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -3873,72 +3998,74 @@ export default function ChatView(props: ChatViewProps) {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
+    ...(ideActive ? { sideChatComposer, focusConversation: focusIdeConversationStable } : {}),
   };
 
   if (!activeThread) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const rightPanelContent = activeThreadRef ? (
-    <RightPanelSurfaceContent
-      surface={renderedRightPanelSurface}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
-      threadRef={activeThreadRef}
-      environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
-      composerDraftTarget={composerDraftTarget}
-      keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
-      workspaceMutationId={workspaceMutationId}
-      workspaceRevision={workspaceRevision.revision}
-      getShortcutContext={getShortcutContextStable}
-      onSendAnnotation={sendPreviewAnnotationStable}
-      onCloseSurface={closeRightPanelSurface}
-      sideChatParentPanel={sideChatParentPanel}
-      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
-      onOpenInMainView={openSurfaceInMainView}
-      terminal={{
-        launchContext: activeTerminalLaunchContext ?? null,
-        keybindings,
-        onAddTerminalContext: addTerminalContextToDraftStable,
-        onSplitTerminal: splitPanelTerminalStable,
-        onSplitTerminalVertical: splitPanelTerminalVerticalStable,
-        onNewTerminal: addTerminalSurfaceStable,
-        onActiveTerminalChange: activatePanelTerminalStable,
-        onCloseTerminal: closePanelTerminalStable,
-        splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
-        splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
-        newShortcutLabel: newTerminalShortcutLabel ?? undefined,
-        closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
-      }}
-      pullRequest={{
-        capabilityKnown: pullRequestsCapabilityKnown,
-        supported: supportsPullRequests,
-        projectId: activeThread.projectId,
-        pullRequests: visiblePullRequests,
-        linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-        onBack:
-          pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
-            ? addPullRequestsSurfaceStable
-            : undefined,
-      }}
-      issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      files={{
-        projectId: activeProject?.id,
-        projectName: activeProject?.title ?? null,
-        workspaceRoot: activeWorkspaceRoot,
-        availableEditors,
-        pendingSurfaceIds: pendingFileSurfaceIds,
-        onOpenFile: openFileSurfaceStable,
-        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
-        onPendingChange: handleFilePendingChangeStable,
-      }}
-    />
-  ) : null;
+  const renderSurface = (surface: RightPanelSurface | null) =>
+    activeThreadRef && surface ? (
+      <RightPanelSurfaceContent
+        surface={surface}
+        activeSurfaceId={ideActive ? surface.id : (activeRightPanelSurface?.id ?? null)}
+        threadRef={activeThreadRef}
+        environmentId={activeThread.environmentId}
+        visible={ideActive ? !isChatSurface(surface) || dockOpen : rightPanelOpen}
+        composerDraftTarget={composerDraftTarget}
+        keybindings={keybindings}
+        previewScripts={activeProject ? activeProjectScripts : undefined}
+        workspaceMutationId={workspaceMutationId}
+        workspaceRevision={workspaceRevision.revision}
+        getShortcutContext={getShortcutContextStable}
+        onSendAnnotation={sendPreviewAnnotationStable}
+        onCloseSurface={closeRightPanelSurface}
+        sideChatParentPanel={sideChatParentPanel}
+        onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+        onOpenInMainView={openSurfaceInMainView}
+        terminal={{
+          launchContext: activeTerminalLaunchContext ?? null,
+          keybindings,
+          onAddTerminalContext: addTerminalContextToDraftStable,
+          onSplitTerminal: splitPanelTerminalStable,
+          onSplitTerminalVertical: splitPanelTerminalVerticalStable,
+          onNewTerminal: addTerminalSurfaceStable,
+          onActiveTerminalChange: activatePanelTerminalStable,
+          onCloseTerminal: closePanelTerminalStable,
+          splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
+          splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
+          newShortcutLabel: newTerminalShortcutLabel ?? undefined,
+          closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
+        }}
+        pullRequest={{
+          capabilityKnown: pullRequestsCapabilityKnown,
+          supported: supportsPullRequests,
+          projectId: activeThread.projectId,
+          pullRequests: visiblePullRequests,
+          linkedPullRequest: linkedThreadPullRequest,
+          branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+          onBack:
+            pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
+              ? addPullRequestsSurfaceStable
+              : undefined,
+        }}
+        issuesSupported={serverConfig?.environment.capabilities.issues === true}
+        files={{
+          projectId: activeProject?.id,
+          projectName: activeProject?.title ?? null,
+          workspaceRoot: activeWorkspaceRoot,
+          availableEditors,
+          pendingSurfaceIds: pendingFileSurfaceIds,
+          onOpenFile: openFileSurfaceStable,
+          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
+          onPendingChange: handleFilePendingChangeStable,
+        }}
+      />
+    ) : null;
   const ideToggleShortcutLabel = shortcutLabelForCommand(keybindings, "ide.toggle");
   const panelToggleControlProps = {
-    showIdeControl: !embedded && !prefersPlanSidebarSheet,
+    showIdeControl: !embedded,
     ideAvailable,
     ideActive,
     ideShortcutLabel: ideToggleShortcutLabel,
@@ -3951,9 +4078,9 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
     rightPanelAvailable: activeProject !== null,
-    rightPanelOpen,
+    rightPanelOpen: dockOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
-    onToggleTerminal: toggleTerminalVisibilityStable,
+    onToggleTerminal: toggleWorkspaceTerminalStable,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
   } satisfies PanelLayoutControlsProps;
@@ -3964,7 +4091,9 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={!ideActive && !inlineRightPanelOwnsTitleBar}
+      showTerminalControl={!ideActive}
+      showIdeControl={!ideActive && panelToggleControlProps.showIdeControl}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -3995,44 +4124,196 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
-  const content = (
-    <div
-      ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+  const terminalDrawers = embedded ? null : (
+    <ChatTerminalDrawers
+      activeThreadKey={activeThreadKey}
+      activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
+      composerHeight={ideActive ? 0 : composerReservedHeight}
+      launchContext={activeTerminalLaunchContext ?? null}
+      splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+      splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+      newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+      closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+      keybindings={keybindings}
+      onAddTerminalContext={addTerminalContextToDraftStable}
+    />
+  );
+  const splitPane =
+    splitRef && splitTarget ? (
+      <div className="flex min-w-0 flex-1" data-side-chat-pane={splitRef.threadId}>
+        <BackgroundThreadContext value>
+          <ComposerHandleContext value={splitComposer}>
+            <ChatView
+              key={splitRef.threadId}
+              environmentId={environmentId}
+              threadId={splitRef.threadId}
+              embedded={sideChatParentPanel}
+              {...(splitDraft
+                ? ({ routeKind: "draft", draftId: splitDraft } as const)
+                : ({ routeKind: "server" } as const))}
+            />
+          </ComposerHandleContext>
+        </BackgroundThreadContext>
+      </div>
+    ) : null;
+  const chatPanels = (
+    <ChatRightPanel
+      ref={rightPanelTabsRef}
+      surfaceContent={renderSurface(ideActive ? ide.chat : renderedRightPanelSurface)}
+      present={rightPanelPresent && activeThreadRef !== null && !embedded}
+      ide={
+        ideActive && activeProjectRef
+          ? {
+              toolHost,
+              compact: compactIde,
+              split: splitPane,
+              secondary: ide.secondary,
+              focus: ide.focus,
+              bar: (
+                <IdeConversationTabs
+                  project={activeProjectRef}
+                  threadId={activeThread.id}
+                  title={activeThread.title}
+                  active={ide.chat}
+                  surfaces={rightPanelState.surfaces.filter(isChatSurface)}
+                  onActivate={focusIdeConversationStable}
+                  onSelect={activateRightPanelSurfaceStable}
+                  onCloseBackgroundChat={closeBackgroundChat}
+                  onClose={closeRightPanelSurfaceStable}
+                  onNew={canOperateThread ? newIdeConversationStable : undefined}
+                  onSideChat={
+                    sideChat.available && !sideChatDisabledReason ? openSideChatStable : undefined
+                  }
+                  sideChatDisabledReason={sideChatDisabledReason}
+                  split={splitTarget ? ide.split : null}
+                  secondary={ide.secondary}
+                  onSplit={ide.splitRight}
+                  onFocus={ide.focus}
+                />
+              ),
+            }
+          : undefined
+      }
+      sheet={shouldUsePlanSidebarSheet}
+      workspaceLayoutElement={workspaceLayoutElement}
+      widthStorageKey={
+        ideActive && activeProjectRef
+          ? `t3code:ide-chat-width:${scopedProjectKey(activeProjectRef)}`
+          : `t3code:preview-panel-width:${activeThreadKey}`
+      }
+      sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+      onCloseSheet={closePreviewPanelStable}
+      open={dockOpen}
+      keybindings={keybindings}
+      getShortcutContext={getShortcutContextStable}
+      maximized={rightPanelMaximized}
+      layoutControls={
+        dockOpen && !compactIde ? (
+          <div className="mr-px flex items-center gap-1">
+            {!ideActive && rightPanelOpen ? (
+              <RightPanelMaximizeControl
+                maximized={rightPanelMaximized}
+                onToggle={toggleRightPanelMaximizedStable}
+                shortcutLabel={rightPanelMaximizeShortcutLabel}
+              />
+            ) : null}
+            {panelToggleControls}
+          </div>
+        ) : null
+      }
+      surfaces={renderedRightPanelSurfaces}
+      selectionScope={activeThreadKey}
+      environmentId={activeThreadRef?.environmentId ?? null}
+      activeSurfaceId={renderedRightPanelSurface?.id ?? null}
+      pendingSurfaceIds={pendingFileSurfaceIds}
+      previewSessions={activePreviewState.sessions}
+      desktopByTabId={activePreviewState.desktopByTabId}
+      previewRuntimeTabId={resolvePreviewRuntimeTabId}
+      terminalLabelsById={activeTerminalLabelsById}
+      onActivate={activateRightPanelSurfaceStable}
+      onKeepFile={keepFileSurfaceStable}
+      onCloseSurface={closeRightPanelSurfaceStable}
+      onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
+      onOpenInMainView={openSurfaceInMainView}
+      onRenameDevice={(surfaceId, title) => {
+        if (activeThreadRef)
+          useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
+      }}
+      onCloseOtherSurfaces={
+        ideActive
+          ? (item) =>
+              closeSelectedRightPanelSurfaces(
+                renderedRightPanelSurfaces.filter((s) => s.id !== item.id),
+              )
+          : closeOtherRightPanelSurfacesStable
+      }
+      onCloseSurfacesToRight={
+        ideActive
+          ? (item) =>
+              closeSelectedRightPanelSurfaces(
+                renderedRightPanelSurfaces.slice(
+                  renderedRightPanelSurfaces.findIndex((s) => s.id === item.id) + 1,
+                ),
+              )
+          : closeRightPanelSurfacesToRightStable
+      }
+      onCloseAllSurfaces={
+        ideActive
+          ? () => closeSelectedRightPanelSurfaces(renderedRightPanelSurfaces)
+          : closeAllRightPanelSurfacesStable
+      }
+      onMoveSurfaces={moveRightPanelSurfacesStable}
+      onCopyFilePath={copyRightPanelFilePathStable}
+      onAddBrowser={() => createBrowserSurface()}
+      onAddBrowserInProfile={createBrowserSurfaceStable}
+      onDuplicateBrowser={duplicateBrowserSurfaceStable}
+      onAddTerminal={ideActive ? createNewTerminalStable : addTerminalSurfaceStable}
+      onAddDiff={addDiffSurfaceStable}
+      onAddFiles={
+        ideActive
+          ? () => useIdeWorkspaceStore.getState().showRailView("explorer")
+          : addFilesSurfaceStable
+      }
+      onAddPullRequest={addPullRequestSurfaceStable}
+      onAddPullRequests={addPullRequestsSurfaceStable}
+      onAddDevice={addDeviceSurfaceStable}
+      onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+      onAddSideChat={!ideActive && sideChatsOffered ? openSideChatStable : undefined}
+      browserAvailable={canOperatePreview && browserAvailable}
+      terminalAvailable={activeProject !== null && canOperateTerminal}
+      diffAvailable={diffAvailable}
+      filesAvailable={activeProject !== null}
+      pullRequestAvailable={pullRequestSurfaceAvailable}
+      pullRequestsAvailable={linkedItemsSurfaceAvailable}
+      deviceAvailable={activeThreadRef !== null}
+      subagentsAvailable={subagentsSurfaceAvailable}
+      subagentsStatus={subagentsTabStatus}
+      sideChatAvailable={sideChat.available}
+      sideChatDisabledReason={sideChatDisabledReason}
     >
-      {embedded ? null : (
-        <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
-      )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized
-            ? "w-0 flex-none"
-            : ideActive
-              ? "relative order-2 shrink-0 border-l border-border/60"
+          ideActive && conversationHidden
+            ? "hidden"
+            : rightPanelMaximized
+              ? "w-0 flex-none"
               : "flex-1",
         )}
-        data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
+        data-chat-column-maximized-away={conversationHidden ? "true" : "false"}
         data-chat-column
         style={
           {
-            "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
-            ...(ideActive && !rightPanelMaximized
-              ? {
-                  [RESIZABLE_WIDTH_PROPERTY]: `${ideChatWidth}px`,
-                  width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
-                }
-              : {}),
+            "--chat-header-height":
+              embedded || ideActive ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
-        inert={rightPanelMaximized}
+        inert={conversationHidden}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {ideActive && !rightPanelMaximized ? (
-          <RightPanelResizeHandle handlers={ideChatResizeHandlers} label={gt`Resize chat dock`} />
-        ) : null}
-        {embedded ? null : (
+        {embedded ? null : ideActive ? (
+          <header ref={threadPanelPopoverAnchorRef} />
+        ) : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -4055,8 +4336,10 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!ideActive && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
+            {inlineRightPanelOwnsTitleBar && !ideActive ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4070,7 +4353,7 @@ export default function ChatView(props: ChatViewProps) {
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
-              rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              rightPanelOpen={inlineRightPanelOwnsTitleBar || ideConversation}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4707,32 +4990,74 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
-          <ChatTerminalDrawers
-            activeThreadKey={activeThreadKey}
-            activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
-            composerHeight={composerReservedHeight}
-            launchContext={activeTerminalLaunchContext ?? null}
-            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
-            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
-            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
-            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
-            keybindings={keybindings}
-            onAddTerminalContext={addTerminalContextToDraftStable}
-          />
-        )}
+        {ideActive ? null : terminalDrawers}
         {activeThreadRef && !embedded ? (
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
+    </ChatRightPanel>
+  );
+
+  const content = (
+    <div
+      ref={setWorkspaceLayoutElement}
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        compactIde && "flex-col",
+      )}
+      data-ide-layout={ideActive ? ideLayout : undefined}
+    >
+      {compactIde ? (
+        <div
+          className={cn(
+            "drag-region flex h-(--workspace-topbar-height) shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2 wco:pr-(--workspace-native-controls-inset)",
+            COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
+          <PanelLayoutControls
+            {...panelToggleControlProps}
+            showThreadPanelControl={false}
+            showRightPanelControl={false}
+            showTerminalControl={false}
+          />
+          <div className="flex min-w-0 rounded-lg bg-muted p-0.5 text-xs font-medium [-webkit-app-region:no-drag]">
+            <button
+              type="button"
+              data-ide-editor-toggle
+              aria-pressed={ideDockHidden}
+              className="min-h-8 cursor-pointer truncate rounded-md px-3 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+              onClick={ide.showWorkspace}
+            >
+              {gt`Editor`}
+            </button>
+            <button
+              type="button"
+              data-ide-chat-toggle
+              aria-pressed={!ideDockHidden}
+              className="min-h-8 cursor-pointer truncate rounded-md px-3 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+              onClick={ide.reveal}
+            >
+              {gt`Chat`}
+            </button>
+          </div>
+          <PanelLayoutControls
+            {...panelToggleControlProps}
+            showThreadPanelControl={!ideDockHidden}
+            showRightPanelControl={false}
+            showTerminalControl={ideDockHidden}
+            showIdeControl={false}
+          />
+        </div>
+      ) : null}
+      {embedded ? null : (
+        <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
+      )}
+      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
 
       {ideActive && ideCwd !== null ? (
         <div
-          className={cn(
-            "order-1 flex min-h-0 min-w-0",
-            rightPanelMaximized ? "w-0 flex-none overflow-hidden" : "flex-1",
-          )}
-          inert={rightPanelMaximized}
+          className={cn("flex min-h-0 min-w-0", compactIde && dockOpen ? "hidden" : "flex-1")}
+          inert={compactIde && dockOpen}
         >
           <Suspense
             fallback={
@@ -4742,15 +5067,72 @@ export default function ChatView(props: ChatViewProps) {
             }
           >
             <LazyIdeWorkspace
+              layout={ideLayout}
+              toolId={ide.tool?.id ?? null}
+              terminalOpen={terminalUiState.terminalOpen}
+              agentThread={
+                ide.secondary && splitTarget
+                  ? splitRef
+                  : ide.chat?.kind === "thread"
+                    ? scopeThreadRef(environmentId, ide.chat.threadId)
+                    : ide.chat
+                      ? null
+                      : activeThreadRef
+              }
               environmentId={environmentId}
               cwd={ideCwd}
+              trackedProjectId={activeProject?.trackedFolders?.length ? activeProject.id : null}
+              worktreePath={activeThread?.worktreePath ?? null}
               projectName={activeProject?.title ?? ideCwd}
               threadKey={activeThreadKey}
+              modeControl={
+                <PanelLayoutControls
+                  {...panelToggleControlProps}
+                  showThreadPanelControl={false}
+                  showRightPanelControl={false}
+                  showTerminalControl={false}
+                />
+              }
+              terminalControl={
+                <PanelLayoutControls
+                  {...panelToggleControlProps}
+                  showThreadPanelControl={false}
+                  showRightPanelControl={false}
+                  showIdeControl={false}
+                />
+              }
+              layoutControls={
+                ideDockHidden ? (
+                  panelToggleControls
+                ) : !inlineRightPanelOwnsTitleBar ? (
+                  <PanelLayoutControls
+                    {...panelToggleControlProps}
+                    showRightPanelControl={false}
+                    showTerminalControl={false}
+                    showIdeControl={false}
+                  />
+                ) : null
+              }
+              dockHidden={ideDockHidden}
               workspaceRevision={workspaceRevision.revision}
-              composerDraftTarget={composerDraftTarget}
-              onAskInSideChat={sideChat.available ? ideAskInSideChatStable : null}
-              sideChatUnavailableReason={sideChatDisabledReason}
-              onFocusComposer={scheduleComposerFocusStable}
+              setToolHost={setToolHost}
+              toolCount={renderedRightPanelSurfaces.length}
+              toolContent={ide.tool?.kind === "terminal" ? null : renderSurface(ide.tool)}
+              onShowEditor={ide.showEditor}
+              terminal={
+                <>
+                  {ide.tool?.kind === "terminal" ? (
+                    <div className="relative flex h-[30%] min-h-24 flex-col">
+                      {renderSurface(ide.tool)}
+                    </div>
+                  ) : null}
+                  {terminalDrawers}
+                </>
+              }
+              onChatAction={ideChatActionStable}
+              onAskInSideChat={
+                sideChat.available && !sideChatDisabledReason ? ideAskInSideChatStable : null
+              }
               onOpenAgentChanges={diffAvailable ? openChangesFromThreadPanelStable : null}
               onForkConversation={latestForkableRun ? onForkLatestRunStable : null}
               shortcuts={{
@@ -4763,79 +5145,7 @@ export default function ChatView(props: ChatViewProps) {
         </div>
       ) : null}
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
-        <ChatRightPanel
-          ref={rightPanelTabsRef}
-          sheet={shouldUsePlanSidebarSheet}
-          workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-          sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
-          onCloseSheet={closePreviewPanelStable}
-          open={rightPanelOpen}
-          keybindings={keybindings}
-          getShortcutContext={getShortcutContextStable}
-          maximized={rightPanelMaximized}
-          layoutControls={
-            rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
-                <RightPanelMaximizeControl
-                  maximized={rightPanelMaximized}
-                  onToggle={toggleRightPanelMaximizedStable}
-                  shortcutLabel={rightPanelMaximizeShortcutLabel}
-                />
-                {panelToggleControls}
-              </div>
-            ) : null
-          }
-          surfaces={renderedRightPanelSurfaces}
-          selectionScope={activeThreadKey}
-          environmentId={activeThreadRef.environmentId}
-          activeSurfaceId={renderedRightPanelSurface?.id ?? null}
-          pendingSurfaceIds={pendingFileSurfaceIds}
-          previewSessions={activePreviewState.sessions}
-          desktopByTabId={activePreviewState.desktopByTabId}
-          previewRuntimeTabId={resolvePreviewRuntimeTabId}
-          terminalLabelsById={activeTerminalLabelsById}
-          onActivate={activateRightPanelSurfaceStable}
-          onKeepFile={keepFileSurfaceStable}
-          onCloseSurface={closeRightPanelSurfaceStable}
-          onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
-          onOpenInMainView={openSurfaceInMainView}
-          onRenameDevice={(surfaceId, title) => {
-            if (activeThreadRef)
-              useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
-          }}
-          onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
-          onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
-          onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
-          onMoveSurfaces={moveRightPanelSurfacesStable}
-          onCopyFilePath={copyRightPanelFilePathStable}
-          onAddBrowser={() => createBrowserSurface()}
-          onAddBrowserInProfile={createBrowserSurfaceStable}
-          onDuplicateBrowser={duplicateBrowserSurfaceStable}
-          onAddTerminal={addTerminalSurfaceStable}
-          onAddDiff={addDiffSurfaceStable}
-          onAddFiles={addFilesSurfaceStable}
-          onAddPullRequest={addPullRequestSurfaceStable}
-          onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddDevice={addDeviceSurfaceStable}
-          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
-          subagentsAvailable={subagentsSurfaceAvailable}
-          subagentsStatus={subagentsTabStatus}
-          sideChatAvailable={sideChat.available}
-          sideChatDisabledReason={sideChatDisabledReason}
-        >
-          {rightPanelContent}
-        </ChatRightPanel>
-      ) : null}
+      {chatPanels}
 
       <RevertConfirmHost
         threadKey={routeThreadKey}

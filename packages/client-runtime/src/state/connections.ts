@@ -211,15 +211,17 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.reorderRoutes(input.environmentId, input.routeIds)),
       ),
   });
-  const retryNow = createRuntimeCommand(runtime, {
-    label: "environment-catalog:retry-now",
-    scheduler: commandScheduler,
-    concurrency: serial,
-    execute: (environmentId: EnvironmentIdType) =>
-      EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.retryNow(environmentId)),
-      ),
-  });
+  const retry = (interactive: boolean) =>
+    createRuntimeCommand(runtime, {
+      label: interactive ? "environment-catalog:retry-now" : "environment-catalog:retry-background",
+      scheduler: commandScheduler,
+      concurrency: serial,
+      execute: (environmentId: EnvironmentIdType) =>
+        EnvironmentRegistry.EnvironmentRegistry.pipe(
+          Effect.flatMap((registry) => registry.retryNow(environmentId)),
+          Effect.provideService(EnvironmentSupervisor.AllowSshPrompt, interactive),
+        ),
+    });
   const checkHttpOrigin = createCheckHttpOriginCommand(runtime);
 
   return {
@@ -236,7 +238,8 @@ export function createEnvironmentCatalogAtoms<R, E>(
     removeRoute,
     reorderRoutes,
     removeRelayEnvironments,
-    retryNow,
+    retryNow: retry(true),
+    retryInBackground: retry(false),
     checkHttpOrigin,
     setEnabled,
     setPinned,

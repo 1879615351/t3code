@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -77,6 +78,31 @@ process.stdin.on("data", (chunk) => {
 `;
 
 describe("LspManager", () => {
+  it.live("finds a Python bundle added after SSH startup and keeps the workspace override", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-lsp-ssh-" });
+      const dir = path.join(cwd, "bundled-lsp");
+      const config = ConfigProvider.layer(
+        ConfigProvider.fromUnknown({ T3CODE_BUNDLED_LSP_DIR: dir }),
+      );
+      const installer = yield* Effect.provide(
+        LspInstaller.LspInstaller,
+        LspInstaller.layer.pipe(Layer.provide(config)),
+      );
+      const python = installer.probe({ cwd, serverKey: "basedpyright" });
+      const bundled = path.join(dir, "basedpyright", "langserver.index.js");
+      yield* fs.makeDirectory(path.dirname(bundled), { recursive: true });
+      yield* fs.writeFileString(bundled, "");
+      assert.strictEqual((yield* python)?.binaryPath, bundled);
+      const workspace = path.join(cwd, ".venv", "bin", "pyright-langserver");
+      yield* fs.makeDirectory(path.dirname(workspace), { recursive: true });
+      yield* fs.writeFileString(workspace, "");
+      assert.strictEqual((yield* python)?.binaryPath, workspace);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live(
     "enforces manual install gate, runs stdio LSP queries, and maps external read-only locations",
     () =>
@@ -133,6 +159,17 @@ describe("LspManager", () => {
           );
 
           const manager = yield* Effect.provide(LspManager.LspManager, lspLayer);
+
+          const [snapshot, simultaneous, otherWorkspace] = yield* Effect.all(
+            [
+              manager.getSystemStats({ cwd: workspaceDir }),
+              manager.getSystemStats({ cwd: workspaceDir }),
+              manager.getSystemStats({ cwd: root }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.strictEqual(snapshot, simultaneous);
+          assert.notStrictEqual(snapshot, otherWorkspace);
 
           // 1. D4: ensureServer must NOT auto-install when binary is absent.
           const probed = yield* manager.ensureServer({ cwd: workspaceDir, languageId: "cuda" });

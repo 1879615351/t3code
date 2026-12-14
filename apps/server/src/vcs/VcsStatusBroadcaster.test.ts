@@ -1295,6 +1295,7 @@ describe("VcsStatusBroadcaster", () => {
       const headPath = path.join(gitDir, "HEAD");
       yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
       const state = {
+        beforeRemoteStatus: Effect.void as Effect.Effect<void>,
         currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
         currentRemoteStatus: remoteStatusWithPr as VcsStatusRemoteResult | null,
         localStatusCalls: 0,
@@ -1311,11 +1312,13 @@ describe("VcsStatusBroadcaster", () => {
         const clientStates: Array<VcsStatusResult> = [];
         const subscribed = yield* Deferred.make<void>();
         const checkedOut = yield* Deferred.make<void>();
+        const localPublished = yield* Deferred.make<void>();
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
             const next = applyGitStatusStreamEvent(clientStates.at(-1) ?? null, event);
             clientStates.push(next);
             yield* Deferred.succeed(subscribed, undefined);
+            if (next.refName === "repro") yield* Deferred.succeed(localPublished, undefined);
             // The refresh ends with the new branch's remote, after its local update.
             if (event._tag === "remoteUpdated" && event.remote && next.refName === "repro") {
               yield* Deferred.succeed(checkedOut, undefined);
@@ -1325,6 +1328,7 @@ describe("VcsStatusBroadcaster", () => {
         yield* Deferred.await(subscribed);
 
         // What `git switch -c repro` does to HEAD, with the test clock never advanced.
+        state.beforeRemoteStatus = Deferred.await(localPublished);
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
         state.currentRemoteStatus = { ...baseRemoteStatus, hasUpstream: false };
         const lockPath = path.join(gitDir, "HEAD.lock");

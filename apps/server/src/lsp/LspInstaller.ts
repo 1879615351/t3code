@@ -186,8 +186,17 @@ const make = Effect.fn("LspInstaller.make")(function* (options: LspInstallerOpti
     };
   });
 
+  const bundledDir = yield* Config.String("T3CODE_BUNDLED_LSP_DIR").pipe(
+    Config.withDefault(""),
+    Effect.orElseSucceed(() => ""),
+    Effect.map((value) => value.trim()),
+  );
+
   const resolveBuiltinBasedpyrightCandidates = (): ReadonlyArray<string> => {
     const candidates: string[] = [];
+    if (bundledDir) {
+      candidates.push(path.join(bundledDir, "basedpyright", "langserver.index.js"));
+    }
     const execDir = path.dirname(process.execPath);
     candidates.push(
       path.join(execDir, "bundled-lsp", "basedpyright", "langserver.index.js"),
@@ -211,13 +220,8 @@ const make = Effect.fn("LspInstaller.make")(function* (options: LspInstallerOpti
       const platform = yield* HostProcess.Platform;
       const exeName = platform === "win32" ? "clangd.exe" : "clangd";
       const candidates: string[] = [];
-      const envDir = yield* Config.String("T3CODE_BUNDLED_LSP_DIR").pipe(
-        Config.option,
-        Effect.orElseSucceed(() => undefined),
-        Effect.map((opt) => (opt && opt._tag === "Some" ? opt.value.trim() : "")),
-      );
-      if (envDir) {
-        candidates.push(path.join(envDir, "clangd", "bin", exeName));
+      if (bundledDir) {
+        candidates.push(path.join(bundledDir, "clangd", "bin", exeName));
       }
       const execDir = path.dirname(process.execPath);
       candidates.push(

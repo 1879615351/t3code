@@ -289,7 +289,14 @@ function AdaptiveWorkspaceLayoutContent(
   const usesPresentationHost = use(WorkspacePresentationHostContext);
   const windowDimensions = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
-  const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
+  const { width: windowWidth, height } = nativeMetrics ?? windowDimensions;
+  const safeAreaInsets = useSafeAreaInsets();
+  // Android edge-to-edge puts the camera cutout and three-button navigation
+  // beside the content in phone landscape. Keep the workspace out of both.
+  const insetPhone = Platform.OS === "android" && height < 600 && windowWidth > height;
+  const viewportWidth = insetPhone
+    ? Math.max(0, windowWidth - safeAreaInsets.left - safeAreaInsets.right)
+    : windowWidth;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
   const selectedTabUsesColumns = useWorkspaceTabsSelector((state) =>
@@ -297,7 +304,6 @@ function AdaptiveWorkspaceLayoutContent(
   );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
-  const safeAreaInsets = useSafeAreaInsets();
   const workspacePage =
     Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
   const navigation = useNavigation();
@@ -1032,6 +1038,11 @@ function AdaptiveWorkspaceLayoutContent(
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
     <View
       testID="adaptive-workspace-layout"
+      style={
+        insetPhone
+          ? { marginLeft: safeAreaInsets.left, marginRight: safeAreaInsets.right }
+          : undefined
+      }
       className={Platform.OS === "android" ? "flex-1 flex-row bg-header" : "flex-1 flex-row"}
     >
       <AndroidHingeObserver onChange={handleHingeChange} />
@@ -1121,8 +1132,12 @@ function AdaptiveWorkspaceLayoutContent(
               {/* Compact Settings keeps the bottom navigation under all of its pages. */}
               <SafeAreaInsetsContext
                 value={
-                  compactAndroidSettings && !floatingTabsEnabled
-                    ? { ...safeAreaInsets, bottom: 0 }
+                  insetPhone || (compactAndroidSettings && !floatingTabsEnabled)
+                    ? {
+                        ...safeAreaInsets,
+                        ...(insetPhone ? { left: 0, right: 0 } : {}),
+                        ...(compactAndroidSettings && !floatingTabsEnabled ? { bottom: 0 } : {}),
+                      }
                     : safeAreaInsets
                 }
               >

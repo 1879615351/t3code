@@ -5,6 +5,8 @@ import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
+  DesktopSshLspInput,
+  DesktopSshLspResult,
 } from "@t3tools/contracts";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as NetService from "@t3tools/shared/Net";
@@ -72,6 +74,9 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopSshEnvironmentTarget,
       options?: DesktopSshEnvironmentEnsureOptions,
     ) => Effect.Effect<DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentOperationError>;
+    readonly ensureLsp: (
+      input: DesktopSshLspInput,
+    ) => Effect.Effect<DesktopSshLspResult, DesktopSshEnvironmentOperationError>;
     readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
     readonly disconnectEnvironment: (
       target: DesktopSshEnvironmentTarget,
@@ -250,6 +255,13 @@ export const make = Effect.gen(function* () {
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),
+    ensureLsp: Effect.fn("desktop.ssh.ensureLsp")(
+      function* (input) {
+        return yield* manager.ensureLsp(input);
+      },
+      Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
+      Effect.provide(runtimeContext),
+    ),
     finishTunnelClaim: manager.finishTunnelClaim,
     disconnectEnvironment: Effect.fn("desktop.ssh.disconnectEnvironment")(
       function* (target) {
@@ -272,7 +284,7 @@ export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
             options.resolveCliRunner === undefined
               ? undefined
               : Effect.map(options.resolveCliRunner, (runner) =>
-                  runner.nodeScriptPath || runner.uploadArchivePath || runner.uploadArchiveDir
+                  runner.nodeScriptPath || runner.uploadArchiveDir
                     ? runner
                     : bundledArchiveDir !== undefined
                       ? { ...runner, uploadArchiveDir: bundledArchiveDir }

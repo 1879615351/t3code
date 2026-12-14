@@ -1,0 +1,119 @@
+name: Build IDE Mobile (Android APK / iOS Simulator)
+
+on:
+  push:
+    branches: [ide-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ide-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-24.04
+            artifact: android-preview
+          - platform: ios
+            os: macos-latest
+            artifact: ios-simulator-arm64
+    name: Build ${{ matrix.artifact }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: preview
+      T3CODE_MOBILE_UPDATES_ENABLED: "0"
+      EXPO_NO_DOTENV: "1"
+      EXPO_NO_GIT_STATUS: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+
+      - name: Set up Java
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Select latest installed stable Xcode
+        if: matrix.platform == 'ios'
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' ! -iname '*beta*' ! -iname '*rc*' | sort -V | tail -1)"
+          if [[ -n "$xcode" ]]; then
+            sudo xcode-select --switch "$xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Test adaptive layouts and command menus
+        working-directory: apps/mobile
+        run: vp test run app.config.test.ts src/lib/layout.test.ts src/components/ui/menuActionItems.test.ts src/features/terminal/terminalMenu.test.ts
+
+      - name: Generate native project
+        working-directory: apps/mobile
+        run: vp exec expo prebuild --clean --platform ${{ matrix.platform }} --no-install
+
+      # Preview uses Expo's local debug key and an embedded Hermes release JS bundle.
+      # Split per ABI and compress JNI libraries so real phones download a slim arm64-v8a APK.
+      - name: Package standalone APKs (per ABI)
+        if: matrix.platform == 'android'
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            -Pt3SplitApkByAbi=true \
+            -Pexpo.useLegacyPackaging=true \
+            --no-daemon --max-workers=2
+          mkdir -p "$RUNNER_TEMP/packages"
+          for abi in arm64-v8a x86_64; do
+            apk="app/build/outputs/apk/release/app-${abi}-release.apk"
+            test -s "$apk"
+            unzip -tq "$apk" assets/index.android.bundle
+            cp "$apk" "$RUNNER_TEMP/packages/T3CodePreview-${abi}.apk"
+          done
+          ls -lh "$RUNNER_TEMP/packages"
+
+      - name: Package unsigned simulator app
+        if: matrix.platform == 'ios'
+        working-directory: apps/mobile/ios
+        run: |
+          pod install
+          xcodebuild -workspace T3CodePreview.xcworkspace -scheme T3CodePreview \
+            -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -quiet \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            DEAD_CODE_STRIPPING=YES STRIP_INSTALLED_PRODUCT=YES \
+            DEPLOYMENT_POSTPROCESSING=YES COPY_PHASE_STRIP=YES \
+            SWIFT_COMPILATION_MODE=wholemodule SWIFT_OPTIMIZATION_LEVEL=-O \
+            GCC_OPTIMIZATION_LEVEL=s DEBUG_INFORMATION_FORMAT=dwarf build
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/T3CodePreview.app"
+          test -s "$app/main.jsbundle"
+          mkdir -p "$RUNNER_TEMP/packages"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/packages/T3CodePreview.app.zip"
+          ls -lh "$RUNNER_TEMP/packages"
+
+      - name: Upload preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

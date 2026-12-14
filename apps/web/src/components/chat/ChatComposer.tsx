@@ -353,6 +353,7 @@ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import { OfflineDraftNotice } from "./OfflineDraftNotice";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
@@ -4747,6 +4748,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {!isEditingQueuedMessage && !activePendingProgress && !isComposerApprovalState ? (
+              <OfflineDraftNotice
+                targetKey={composerDraftTargetKey}
+                offline={environmentUnavailable !== null}
+                hasContent={hasMessageToSend}
+                blocked={
+                  submissionBlocked ||
+                  !canOperateThread ||
+                  isSendBusy ||
+                  composerSendHeld ||
+                  primaryActionEnvironmentUnavailable ||
+                  voiceInputActive
+                }
+                onConfirm={() => submitComposerStable()}
+              />
+            ) : null}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />

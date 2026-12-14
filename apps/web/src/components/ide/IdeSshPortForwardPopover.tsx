@@ -81,9 +81,8 @@ export function IdeSshPortForwardPopover(props: { readonly target: DesktopSshEnv
         title: gt`Port forward failed`,
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const handleRemove = async (id: string) => {
@@ -91,9 +90,14 @@ export function IdeSshPortForwardPopover(props: { readonly target: DesktopSshEnv
     try {
       await bridge.removeSshPortForward!(id);
       await refresh();
-    } finally {
-      setBusy(false);
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: gt`Port forward failed`,
+        description: err instanceof Error ? err.message : String(err),
+      });
     }
+    setBusy(false);
   };
 
   return (

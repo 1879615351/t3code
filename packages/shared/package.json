@@ -744,6 +744,7 @@
       "types": "./src/hostRequest.ts",
       "import": "./src/hostRequest.ts"
     },
+    "./workflowPlan": "./src/workflowPlan.ts",
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"

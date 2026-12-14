@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 /** Runtime archives must run without host Node, npm, or compilers. */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Zstd archive compression uses Node's built-in zlib stream pipeline.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Zstd archive compression uses Node's built-in zlib stream pipeline.
+import * as NodeStreamPromises from "node:stream/promises";
+import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -99,9 +105,14 @@ export function cliArchiveStem(version: string, platform: BuildPlatform, arch: B
   return `t3-${version}-${cliArchivePlatformKey(platform, arch)}`;
 }
 
-export function cliArchiveFileName(version: string, platform: BuildPlatform, arch: BuildArch) {
-  // Minimal hosts may lack xz, but tar and Node zlib handle gzip without it.
-  return `${cliArchiveStem(version, platform, arch)}.${platform === "win" ? "zip" : "tar.gz"}`;
+export function cliArchiveFileName(
+  version: string,
+  platform: BuildPlatform,
+  arch: BuildArch,
+  zstd = false,
+) {
+  // Minimal hosts may lack xz, but tar and Node zlib handle gzip without it; bundled SSH archives use Zstd.
+  return `${cliArchiveStem(version, platform, arch)}.${platform === "win" ? "zip" : zstd ? "tar.zst" : "tar.gz"}`;
 }
 
 const runCommand = Effect.fn("runCommand")(function* (
@@ -138,6 +149,7 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   readonly platform: BuildPlatform;
   readonly arch: BuildArch;
   readonly version: string;
+  readonly headlessRemote: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -157,8 +169,17 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
       hint: "The archive stages fff's platform binary from this version.",
     });
   }
+  const externalDependencies = selectCliRuntimeExternalDependencies(serverDependencies);
+  // Headless SSH and WSL runtimes never capture local microphone audio; drop 60+ MiB whisper/Vulkan libraries.
+  const filteredExternalDependencies = input.headlessRemote
+    ? Object.fromEntries(
+        Object.entries(externalDependencies).filter(
+          ([name]) => name !== "transcribe-cpp" && !name.startsWith("@transcribe-cpp/"),
+        ),
+      )
+    : externalDependencies;
   const dependencies = {
-    ...selectCliRuntimeExternalDependencies(serverDependencies),
+    ...filteredExternalDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, fffNodeVersion),
   };
   const patchedDependencies = createStagePatchedDependencies(
@@ -220,12 +241,41 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
     "node_modules/.modules.yaml",
     "node_modules/.pnpm-workspace-state-v1.json",
     "node_modules/.bin",
+    // T3 loads @cursor/sdk exclusively via CommonJS createRequire (dist/cjs); drop Bun/ESM duplicates.
+    "node_modules/@cursor/sdk/dist/bundled",
+    "node_modules/@cursor/sdk/dist/esm",
+    // Drop TypeScript sources and package docs unused at runtime.
+    "node_modules/zod/src",
+    "node_modules/undici/docs",
+    ...(input.platform === "linux"
+      ? [
+          `node_modules/@koromix/koffi-linux-${input.arch}/musl_${input.arch}`,
+          `node_modules/@yuuang/ffi-rs-linux-${input.arch}-musl`,
+        ]
+      : []),
     ...foreignPrebuilds.map((entry) => `node_modules/node-pty/prebuilds/${entry}`),
   ]) {
     yield* fs.remove(path.join(input.stageDir, entry), { recursive: true, force: true });
   }
   // Nested .bin shims are unused symlinks, which the npm registry rejects in tarballs.
   yield* removeNestedBinDirectories(fs, path, path.join(input.stageDir, "node_modules"));
+  // Remove source maps, declaration files, and package readmes/tests from staged runtime externals.
+  const modulesDir = path.join(input.stageDir, "node_modules");
+  const removable = (yield* fs.readDirectory(modulesDir, { recursive: true })).filter(
+    (entry) =>
+      entry.endsWith(".map") ||
+      entry.endsWith(".d.ts") ||
+      entry.endsWith(".d.mts") ||
+      entry.endsWith(".d.cts") ||
+      entry.includes("/__tests__/") ||
+      entry.includes("\\__tests__\\") ||
+      /(?:^|[\\/])(?:README|CHANGELOG)(?:\.[^\\/]*)?$/i.test(entry),
+  );
+  yield* Effect.forEach(
+    removable,
+    (entry) => fs.remove(path.join(modulesDir, entry), { force: true }),
+    { concurrency: 8, discard: true },
+  );
 });
 
 const removeNestedBinDirectories = Effect.fn("build-cli-archive.removeNestedBinDirectories")(
@@ -585,6 +635,9 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
 });
 
 const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
+  readonly sshRuntime: boolean;
+  readonly wslRuntime: boolean;
+  readonly zstd: boolean;
   readonly platform: BuildPlatform;
   readonly arch: BuildArch;
   readonly version: string;
@@ -616,12 +669,20 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const resourceMonitorDir = Option.getOrElse(input.resourceMonitorDir, () =>
     path.join(serverDir, "dist/resource-monitor"),
   );
+  // Headless SSH runtimes are accessed over tunneled WS/HTTP by Desktop and never serve the web SPA.
+  const includeWebClient = !input.sshRuntime || input.wslRuntime;
+  const useZstd = input.zstd && input.platform !== "win";
 
   yield* requireInput(
     builtExecutable,
     `Run \`node apps/server/scripts/cli.ts build-exe${targetKey === hostKey ? "" : ` --target ${targetKey}`}\` first.`,
   );
-  yield* requireInput(path.join(webClient, "index.html"), "Run `vp run --filter t3 build` first.");
+  if (includeWebClient) {
+    yield* requireInput(
+      path.join(webClient, "index.html"),
+      "Run `vp run --filter t3 build` first.",
+    );
+  }
   yield* requireInput(
     resourceMonitorDir,
     "Build the resource monitor or pass --resource-monitor-dir.",
@@ -634,7 +695,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
 
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
-  yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  if (includeWebClient) {
+    yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  }
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({
     repoRoot,
@@ -642,6 +705,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     platform: input.platform,
     arch: input.arch,
     version: input.version,
+    headlessRemote: input.sshRuntime || input.wslRuntime,
   });
 
   const executablePath = path.join(contentDir, executableName);
@@ -672,7 +736,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
   const archivePath = path.join(
     input.outputDir,
-    cliArchiveFileName(input.version, input.platform, input.arch),
+    cliArchiveFileName(input.version, input.platform, input.arch, useZstd),
   );
   yield* fs.remove(archivePath, { force: true });
   if (input.platform === "win" && hostPlatform !== "win32") {
@@ -690,6 +754,41 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       ChildProcess.make(windowsSystemTar(), ["-a", "-c", "-f", archivePath, "-C", stageRoot, stem]),
       "tar (zip)",
     );
+  } else if (useZstd || input.sshRuntime || input.wslRuntime) {
+    const rawTarPath = path.join(stageRoot, `${stem}.tar`);
+    yield* runCommand(
+      ChildProcess.make("tar", [
+        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+        ...(input.platform === "linux"
+          ? ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner"]
+          : []),
+        "-cf",
+        rawTarPath,
+        "-C",
+        stageRoot,
+        stem,
+      ]),
+      "tar",
+    );
+    const workers = Math.min(8, Math.max(1, NodeOS.cpus().length));
+    const compressor = useZstd
+      ? NodeZlib.createZstdCompress({
+          params: {
+            [NodeZlib.constants.ZSTD_c_compressionLevel]: 19,
+            [NodeZlib.constants.ZSTD_c_nbWorkers]: workers,
+          },
+        })
+      : NodeZlib.createGzip({ level: 9 });
+    yield* Effect.tryPromise({
+      try: () =>
+        NodeStreamPromises.pipeline(
+          NodeFS.createReadStream(rawTarPath),
+          compressor,
+          NodeFS.createWriteStream(archivePath),
+        ),
+      catch: () =>
+        new CliArchiveCommandFailedError({ command: useZstd ? "zstd" : "gzip", exitCode: 1 }),
+    });
   } else {
     // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
     yield* runCommand(
@@ -718,6 +817,22 @@ const command = Command.make(
       Flag.withDescription("Release version for the archive name."),
     ),
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("release-cli")),
+    sshRuntime: Flag.Boolean("ssh-runtime").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Stage a compact headless SSH runtime without web client assets or local speech natives.",
+      ),
+    ),
+    wslRuntime: Flag.Boolean("wsl-runtime").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Stage a compact WSL runtime with web client assets and without local speech natives.",
+      ),
+    ),
+    zstd: Flag.Boolean("zstd").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Compress non-Windows archive as .tar.zst using multi-threaded Zstd."),
+    ),
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",

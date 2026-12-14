@@ -106,6 +106,12 @@ const HTTP_ORIGIN_CHECK_COOLDOWN_MS = 5_000;
 // Server config discovery runs sequential 5s timeouts (editors -> file manager), so wait past both.
 const HTTP_ORIGIN_CONFIG_REFRESH_TIMEOUT = "15 seconds";
 
+/** Background attempts, including network wakeups, must never open a sign-in dialog. */
+export const AllowSshPrompt = Context.Reference<boolean>(
+  "@t3tools/client-runtime/connection/supervisor/AllowSshPrompt",
+  { defaultValue: () => false },
+);
+
 interface SupervisorIntent {
   readonly desired: boolean;
   readonly network: NetworkStatus;
@@ -386,7 +392,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
-  const resetRetryState = yield* Ref.make(false);
+  const requestedRetry = yield* Ref.make<"interactive" | "background" | null>(null);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
@@ -1020,7 +1026,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "RetryRequested":
           // Once the loop has taken this retry's flag, the running attempt is
           // the one the retry asked for.
-          if (yield* Ref.get(resetRetryState)) {
+          if (yield* Ref.get(requestedRetry)) {
             return false;
           }
           break;
@@ -1192,7 +1198,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // the backoff of a later, unrelated failure.
     const takeSignal = Queue.take(signals).pipe(
       Effect.tap((next) =>
-        next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
+        next._tag === "RetryRequested" ? Ref.set(requestedRetry, null) : Effect.void,
       ),
     );
     // Ticks always run: the check skips the preferred route itself, and the
@@ -1399,6 +1405,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     ignoreOffline: boolean,
+    allowSshPrompt: boolean,
   ) {
     const switchingTo = yield* Ref.get(preferredRouteId);
     const pending = replacement;
@@ -1431,7 +1438,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               lastFailure,
               pendingRetry,
               synchronizedRoutes,
-            ),
+            ).pipe(Effect.provideService(AllowSshPrompt, allowSshPrompt)),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
           _tag: "Completed",
@@ -1665,7 +1672,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let replacing = false;
 
     for (;;) {
-      const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
+      const retryMode = yield* Ref.getAndSet(requestedRetry, null);
+      const retryRequested = retryMode !== null;
       if (retryRequested) {
         failureCount = 0;
         backoffFailures = 0;
@@ -1700,7 +1708,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
-          runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
+          runAttempt(
+            attempt,
+            nextGeneration,
+            latestFailure,
+            pendingRetry,
+            ignoreOffline,
+            retryMode === "interactive",
+          ).pipe(
             Scope.provide(scope),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
@@ -1933,7 +1948,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.disconnect"),
   );
 
-  const retryNow = Ref.set(resetRetryState, true).pipe(
+  const retryNow = AllowSshPrompt.pipe(
+    Effect.flatMap((interactive) =>
+      Ref.set(requestedRetry, interactive ? "interactive" : "background"),
+    ),
     Effect.andThen(signal({ _tag: "RetryRequested" })),
     Effect.withSpan("EnvironmentSupervisor.retryNow"),
   );

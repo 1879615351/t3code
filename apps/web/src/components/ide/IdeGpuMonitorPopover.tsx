@@ -1,7 +1,8 @@
 import type { EnvironmentId, GpuStatsResult } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { CpuIcon, MemoryStickIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useVisiblePoll } from "./useVisiblePoll";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
@@ -25,36 +26,18 @@ export function IdeGpuMonitorPopover(props: { readonly environmentId: Environmen
   const stats =
     scopedStats && scopedStats.environmentId === props.environmentId ? scopedStats.result : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls remote/local nvidia-smi periodically while GPU is available or environment is still connecting
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | null = null;
-    const schedule = (delayMs: number) => {
-      if (cancelled) return;
-      timer = window.setTimeout(() => {
-        void poll();
-      }, delayMs);
-    };
-    const poll = async () => {
+  useVisiblePoll(
+    props.environmentId,
+    open ? 3_000 : 30_000,
+    async (signal) => {
       const res = await runServerGetGpuStats(props.environmentId);
-      if (cancelled) return;
-      if (res) {
+      if (!signal.aborted && res) {
         setScopedStats({ environmentId: props.environmentId, result: res });
-        if (res.available && res.gpus.length > 0) {
-          schedule(open ? 3_000 : 10_000);
-        }
-      } else {
-        schedule(5_000);
+        if (!res.available || !res.gpus.length) return false;
       }
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-      }
-    };
-  }, [props.environmentId, open]);
+    },
+    open ? 0 : 2_000,
+  );
 
   if (!stats?.available || stats.gpus.length === 0) {
     return null;

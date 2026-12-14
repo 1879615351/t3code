@@ -351,6 +351,27 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   };
 }
 
+// @betteroffice/xlsx bundles both full (`xlsx_wasm_bg.wasm`) and lean (`xlsx_wasm_lean_bg.wasm`)
+// engines behind `initWasm(full = true)`. Our spreadsheet worker only calls `initWasm()` (full),
+// so rewriting the unreachable lean branch lets Vite drop the unused 5.5 MiB lean WASM binary.
+function singleXlsxWasmPlugin(): Plugin {
+  return {
+    name: "t3code:single-xlsx-wasm",
+    transform(code, id) {
+      if (
+        !/[/\\]@betteroffice[/\\]xlsx[/\\]dist[/\\].*\.js$/.test(id) ||
+        !code.includes("xlsx_wasm_lean_bg.wasm")
+      ) {
+        return;
+      }
+      return {
+        code: code.replaceAll("xlsx_wasm_lean_bg.wasm", "xlsx_wasm_bg.wasm"),
+        map: null,
+      };
+    },
+  };
+}
+
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -420,6 +441,7 @@ export default defineConfig(({ command, mode }) => {
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
+      singleXlsxWasmPlugin(),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -550,7 +572,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin(), singleXlsxWasmPlugin()] },
     test: {
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),

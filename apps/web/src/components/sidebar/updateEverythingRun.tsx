@@ -380,7 +380,7 @@ function followHandedOffServers(
         ).pipe(
           Stream.map((state) => AsyncResult.getOrElse(state, () => AVAILABLE_CONNECTION_STATE)),
         ),
-        retryNow: environmentCatalog.retryNow
+        retryNow: environmentCatalog.retryInBackground
           .run(appAtomRegistry, server.environmentId)
           .pipe(Effect.ignoreCause),
       }),

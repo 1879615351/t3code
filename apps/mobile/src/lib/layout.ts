@@ -117,7 +117,7 @@ export function deriveLayout(input: {
     metrics && (input.nativeWorkspace || hasDuoGeometry)
       ? metrics.horizontalSizeClass === "regular" &&
         usableWidth >= SPLIT_SIDEBAR_MIN_WIDTH + 320 &&
-        (input.nativeWorkspace || height >= 400)
+        (hasDuoGeometry ? input.nativeWorkspace || height >= 400 : height >= 480)
         ? // The native split floats its sidebar over an unfolded portrait Duo.
           input.nativeWorkspace === true && metrics.hasHinge === true && width < height
           ? "medium"

@@ -1,8 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import type { WorkflowPlan } from "@t3tools/shared/workflowPlan";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { FileCode2Icon, PlusIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -30,6 +32,7 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
+import WorkflowPlanDialog from "./WorkflowPlanDialog";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
@@ -82,6 +85,13 @@ export function WorkflowsPage() {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
+  const canCreate = useAtomValue(
+    serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
+  );
+  const [builder, setBuilder] = useState<{
+    environmentId: EnvironmentId;
+    plan: WorkflowPlan | null;
+  } | null>(null);
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
   // A level of the page, which the browser's Back should step out of again.
@@ -331,7 +341,34 @@ export function WorkflowsPage() {
                 </span>
               </Button>
             )}
+            {environmentId !== null && search.file === undefined && canCreate ? (
+              <Button
+                size="sm"
+                aria-label={gt`New workflow`}
+                onClick={() => setBuilder({ environmentId, plan: null })}
+              >
+                <PlusIcon />
+                <span className="hidden sm:inline">
+                  <T>New workflow</T>
+                </span>
+              </Button>
+            ) : null}
           </WorkspacePageHeader>
+          {builder ? (
+            <WorkflowPlanDialog
+              environmentId={builder.environmentId}
+              initial={builder.plan}
+              onClose={() => setBuilder(null)}
+              onSaved={() => {
+                setBuilder(null);
+                go({ env: builder.environmentId, definitions: true });
+              }}
+              onStarted={(runId) => {
+                setBuilder(null);
+                go({ env: builder.environmentId, run: runId });
+              }}
+            />
+          ) : null}
           {editing && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
@@ -346,6 +383,7 @@ export function WorkflowsPage() {
                 file={search.file ?? null}
                 away={away}
                 onOpen={openDefinitions}
+                onOpenPlan={(plan) => setBuilder({ environmentId: fileEnvironmentId, plan })}
                 actions={fileActions}
               />
             </Suspense>

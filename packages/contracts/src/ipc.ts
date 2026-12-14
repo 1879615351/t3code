@@ -15,6 +15,7 @@ import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
+import { LspServerKey } from "./lsp.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -418,6 +419,14 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
+export const DesktopSshLspInputSchema = Schema.Struct({
+  httpBaseUrl: TrimmedNonEmptyString,
+  serverKey: LspServerKey,
+});
+export type DesktopSshLspInput = typeof DesktopSshLspInputSchema.Type;
+export const DesktopSshLspResultSchema = Schema.Literals(["uploaded", "current", "unavailable"]);
+export type DesktopSshLspResult = typeof DesktopSshLspResultSchema.Type;
+
 export const DesktopSshPortForwardSchema = Schema.Struct({
   id: TrimmedNonEmptyString,
   targetKey: TrimmedNonEmptyString,
@@ -492,6 +501,8 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 });
 
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
+  /** Reconnect a saved host without accepting a new host key or asking for credentials. */
+  nonInteractive: Schema.optionalKey(Schema.Boolean),
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
   localProxyTargetPort: Schema.optionalKey(Schema.Number),
@@ -1229,6 +1240,7 @@ export interface DesktopBridge {
     target: DesktopSshEnvironmentTarget,
     options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
+  ensureSshLsp?: (input: DesktopSshLspInput) => Promise<DesktopSshLspResult>;
   listSshPortForwards?: (
     target: DesktopSshEnvironmentTarget,
   ) => Promise<readonly DesktopSshPortForward[]>;

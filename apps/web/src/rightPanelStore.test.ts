@@ -388,6 +388,27 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("restores the IDE side chat next to a tool until that tab is explicitly closed", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openThread(refA, ThreadId.make("child"));
+    store.open(refA, "diff");
+    await reloadRightPanelStore();
+    expect(state().activeSurfaceId).toBe("diff");
+    expect(state().ideChatId).toBe("thread:child");
+    store.selectIdeParent(refA);
+    expect(state().ideChatId).toBeUndefined();
+    expect(state().surfaces.map((s) => s.id)).toContain("thread:child");
+    store.activateSurface(refA, "thread:child");
+    store.activateSurface(refA, "diff");
+    expect(state().ideChatId).toBe("thread:child");
+    store.closeSurface(refA, "thread:child");
+    await reloadRightPanelStore();
+    expect(state().ideChatId).toBeUndefined();
+    expect(state().surfaces.map((s) => s.id)).toEqual(["diff"]);
+  });
+
   it("opens a side chat or subagent once per thread, and never the panel's own thread", () => {
     const store = useRightPanelStore.getState();
     const child = ThreadId.make("child");

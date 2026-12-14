@@ -37,3 +37,22 @@ it("treats a response cut off mid-body as not ready", async () => {
     server.close();
   }
 });
+
+it("probes /.well-known/t3/environment so headless SSH runtimes without static HTML become ready", async () => {
+  const server = NodeHttp.createServer((request, response) => {
+    if (request.url === "/.well-known/t3/environment") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end('{"environmentId":"env-test"}');
+      return;
+    }
+    response.writeHead(503);
+    response.end("No static directory configured and no dev URL set.");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    assert.strictEqual(await probe(port, 500), "ready");
+  } finally {
+    server.close();
+  }
+});

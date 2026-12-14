@@ -696,6 +696,15 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   if (includeWebClient) {
     yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  } else {
+    // Headless SSH runtimes omit the multi-megabyte web SPA while keeping a minimal
+    // index.html so legacy GET / readiness probes still receive HTTP 200.
+    const stubClientDir = path.join(contentDir, "client");
+    yield* fs.makeDirectory(stubClientDir, { recursive: true });
+    yield* fs.writeFileString(
+      path.join(stubClientDir, "index.html"),
+      '<!doctype html><meta charset="utf-8"><title>T3 Code SSH Server</title><p>T3 Code SSH server is ready.</p>\n',
+    );
   }
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({

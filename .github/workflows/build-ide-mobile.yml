@@ -10,7 +10,7 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/actions/setup-ci-deps/**"
-      # A workflow-only change here can rebuild both IDE releases from the same app sources.
+      # Touching this file on ide-dev queues both workflows again if a hosted runner misses a job.
       - ".github/workflows/build-ide-mobile.yml"
   workflow_dispatch:
 

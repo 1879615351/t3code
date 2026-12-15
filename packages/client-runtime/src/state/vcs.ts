@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  GitCommandError,
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRefreshStatusResponse,
@@ -13,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -27,6 +29,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
+  isAuthorizationFailure,
   request,
   requestGuarded,
   subscribe,
@@ -57,6 +60,25 @@ const VCS_STATUS_IDLE_TTL_MS = 10_000;
 const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
+
+const isGitCommandError = Schema.is(GitCommandError);
+
+// The initial snapshot can race another Git process during a status-mode change.
+// Retry only the read: removing index.lock need not produce any further HEAD event.
+const VCS_INDEX_LOCK_RETRY = Schedule.exponential("250 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(10))),
+  ),
+  Schedule.while(
+    ({ input }) =>
+      isGitCommandError(input) &&
+      (input.reason === "index_locked" ||
+        // Older SSH servers only report the operation and detail.
+        (input.reason === undefined &&
+          input.operation === "GitVcsDriver.statusDetails.indexPath" &&
+          input.detail.startsWith("Git index is locked."))),
   ),
 );
 
@@ -329,13 +351,15 @@ export function createVcsEnvironmentAtoms<R, E>(
       registry: AtomRegistry.AtomRegistry,
       result: VcsRefreshStatusResponse,
       startedAtRevision: number | undefined,
-    ) =>
-      invalidateCachedVcsRefsIfChanged(
+    ) => {
+      reconcileStatus(target, registry, "refName" in result ? result : undefined);
+      return invalidateCachedVcsRefsIfChanged(
         registry,
         { environmentId: target.environmentId, cwd: target.input.cwd },
         result.refsDigest,
         startedAtRevision,
-      ),
+      );
+    },
   };
   // A failed remote refresh may have fetched refs before failing; a local-only read cannot.
   const refreshStatusInvalidation = {
@@ -441,7 +465,7 @@ export function createVcsEnvironmentAtoms<R, E>(
                 cwd,
                 ...(includeRemote ? {} : { includeRemote: false }),
                 omitWorkingTreeFiles: !includeFiles,
-              });
+              }).pipe(Stream.retry(VCS_INDEX_LOCK_RETRY));
             }),
             Stream.mapAccum(
               () => null as VcsStatusResult | null,
@@ -462,6 +486,29 @@ export function createVcsEnvironmentAtoms<R, E>(
         }),
       ),
   });
+  // A successful command does not guarantee its status event reached this reader.
+  // Restart the shared stream only if it failed or still shows a different checkout.
+  // Re-read rather than writing the RPC result over a newer terminal checkout.
+  function reconcileStatus(
+    { environmentId, input: { cwd } }: VcsRefsTarget,
+    registry: AtomRegistry.AtomRegistry,
+    expected?: Pick<VcsStatusResult, "refName" | "headOid">,
+  ) {
+    const atom = statusStream({ environmentId, input: { cwd } });
+    if (!registry.getNodes().has(atom)) return;
+    const current = registry.get(atom);
+    if (current._tag === "Failure") {
+      if (!current.waiting && !isAuthorizationFailure(current.cause)) registry.refresh(atom);
+    } else if (
+      current._tag === "Success" &&
+      expected &&
+      (current.value.refName !== expected.refName ||
+        (expected.headOid !== undefined && current.value.headOid !== expected.headOid))
+    ) {
+      registry.refresh(atom);
+    }
+  }
+
   const statusPresence = Atom.family((presenceKey: string) => {
     const [mode, key] = JSON.parse(presenceKey) as [StatusMode, string];
     return Atom.make((get) => {
@@ -496,7 +543,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:branch",
       idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsBranch>) =>
-        subscribeVcsBranch(input),
+        subscribeVcsBranch(input).pipe(Stream.retry(VCS_INDEX_LOCK_RETRY)),
     }),
     refreshBranch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:refresh-branch",
@@ -569,6 +616,10 @@ export function createVcsEnvironmentAtoms<R, E>(
     createRef: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:create-ref",
       tag: WS_METHODS.vcsCreateRef,
+      onSuccess: (target, registry, result) =>
+        Effect.sync(() => {
+          if (target.input.switchRef) reconcileStatus(target, registry, result);
+        }),
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
@@ -576,6 +627,8 @@ export function createVcsEnvironmentAtoms<R, E>(
     switchRef: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:switch-ref",
       tag: WS_METHODS.vcsSwitchRef,
+      onSuccess: (target, registry, result) =>
+        Effect.sync(() => reconcileStatus(target, registry, result)),
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,

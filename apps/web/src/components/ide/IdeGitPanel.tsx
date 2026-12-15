@@ -1162,10 +1162,10 @@ function GitRepositoryPanel(props: IdeGitPanelProps & { readonly pendingSave: bo
       });
     }
   };
-  const refresh = async () => {
+  const refresh = async (verifyHead = false) => {
     const result = await refreshStatus({
       environmentId,
-      input: { cwd, localOnly: true, omitResult: true },
+      input: { cwd, localOnly: true, omitResult: !verifyHead },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
@@ -1179,7 +1179,7 @@ function GitRepositoryPanel(props: IdeGitPanelProps & { readonly pendingSave: bo
   const refreshPanel = async () => {
     if (operation !== null) return;
     setOperation("refresh");
-    await refresh();
+    await refresh(true);
     setReload((n) => n + 1);
     setOperation(null);
   };

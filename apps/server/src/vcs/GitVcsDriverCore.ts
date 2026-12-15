@@ -4123,26 +4123,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
-      const lockError = new GitCommandError({
+      const lockContext = {
         operation: "GitVcsDriver.statusDetails.indexPath",
         command: "git",
         cwd,
-        detail: "Git index is locked. Status will resume when the index lock is removed.",
-      });
+      };
       // Status can succeed while locked, repeatedly running LFS clean filters without caching.
       if (
         yield* fileSystem.exists(lockPath).pipe(
           Effect.mapError(
             (cause) =>
               new GitCommandError({
-                ...lockError,
+                ...lockContext,
                 detail: "Failed to check the Git index lock.",
                 cause,
               }),
           ),
         )
       ) {
-        return yield* lockError;
+        return yield* new GitCommandError({
+          ...lockContext,
+          reason: "index_locked",
+          detail: "Git index is locked. Status will resume when the index lock is removed.",
+        });
       }
     }
     const repositoryPaths =

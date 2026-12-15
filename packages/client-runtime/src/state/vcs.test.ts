@@ -1,6 +1,7 @@
 import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
+  GitCommandError,
   AuthSourceControlWriteScope,
   WS_METHODS,
   type VcsListRefsInput,
@@ -257,13 +258,33 @@ describe("status subscriptions", () => {
     }),
   );
 
-  it.effect("defaults omitWorkingTreeFiles to true and allows opting out", () =>
+  it.effect("recovers full status after an index lock and missed checkout events", () =>
     Effect.gen(function* () {
       const inputs: VcsStatusSubscriptionInput[] = [];
+      let checkout = { refName: "topic", headOid: "bbb" };
+      let switches = 0;
       const client = {
+        [WS_METHODS.vcsSwitchRef]: () =>
+          Effect.sync(() => {
+            switches++;
+            checkout = { refName: "release", headOid: "ccc" };
+            return { refName: checkout.refName };
+          }),
+        [WS_METHODS.vcsRefreshStatus]: () => Effect.succeed(status(checkout)),
         [WS_METHODS.subscribeVcsStatus]: (input: VcsStatusSubscriptionInput) => {
           inputs.push(input);
+          if (inputs.length === 2) {
+            return Stream.fail(
+              new GitCommandError({
+                cwd: input.cwd,
+                operation: "GitVcsDriver.statusDetails.indexPath",
+                command: "git",
+                detail: "Git index is locked. Status will resume when the index lock is removed.",
+              }),
+            );
+          }
           const local = status({
+            ...(input.omitWorkingTreeFiles ? { refName: "main", headOid: "aaa" } : checkout),
             workingTree: input.omitWorkingTreeFiles
               ? { files: [], filesOmitted: true, fileCount: 1, insertions: 1, deletions: 0 }
               : {
@@ -288,6 +309,8 @@ describe("status subscriptions", () => {
         retryNow: Effect.void,
       });
       const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        run: (_environmentId, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         followStream: (_environmentId, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
@@ -317,10 +340,12 @@ describe("status subscriptions", () => {
       ) =>
         Effect.callback<VcsStatusResult>((resume) => {
           const current = registry.get(atom);
+          if (AsyncResult.isFailure(current)) return resume(Effect.die(current.cause));
           if (AsyncResult.isSuccess(current) && predicate(current.value)) {
             return resume(Effect.succeed(current.value));
           }
           const cancel = registry.subscribe(atom, (result) => {
+            if (AsyncResult.isFailure(result)) return resume(Effect.die(result.cause));
             if (AsyncResult.isSuccess(result) && predicate(result.value)) {
               cancel();
               resume(Effect.succeed(result.value));
@@ -343,8 +368,34 @@ describe("status subscriptions", () => {
           .workingTree.files,
       ).toEqual([{ path: "a.ts", insertions: 1, deletions: 0 }]);
 
+      expect(AsyncResult.getOrElse(registry.get(summaryAtom), () => null)).toMatchObject({
+        refName: "topic",
+        headOid: "bbb",
+      });
+      // The RPC can succeed even if its push never reaches the old subscriber.
+      yield* atoms.switchRef.run(registry, {
+        environmentId: TARGET.environmentId,
+        input: { cwd: "/repo", refName: "origin/release" },
+      });
+      expect((yield* waitForStatus(fullAtom, (value) => value.refName === "release")).headOid).toBe(
+        "ccc",
+      );
+      expect(switches).toBe(1);
+
+      // A manual refresh repairs a missed same-branch commit, without restarting a healthy feed.
+      const refresh = atoms.refreshStatus.run(registry, {
+        environmentId: TARGET.environmentId,
+        input: { cwd: "/repo", localOnly: true },
+      });
+      checkout = { refName: "release", headOid: "ddd" };
+      yield* refresh;
+      yield* waitForStatus(fullAtom, (value) => value.headOid === "ddd");
+      yield* refresh;
       expect(inputs).toEqual([
         { cwd: "/repo", omitWorkingTreeFiles: true },
+        { cwd: "/repo", omitWorkingTreeFiles: false },
+        { cwd: "/repo", omitWorkingTreeFiles: false },
+        { cwd: "/repo", omitWorkingTreeFiles: false },
         { cwd: "/repo", omitWorkingTreeFiles: false },
       ]);
     }),

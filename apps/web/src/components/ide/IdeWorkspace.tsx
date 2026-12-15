@@ -9,7 +9,7 @@ import type {
   LspServerKey,
   ProjectId,
 } from "@t3tools/contracts";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -74,6 +74,7 @@ import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
 import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
+import { refreshIdeFile } from "./useIdeFile";
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
 import { ideFixDiagnosticsDraft } from "./ideAgentActions";
 import { setIdeCursor, useIdeCursor } from "./ideCursorStore";
@@ -861,21 +862,19 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
   });
   const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) => {
     const cleaned = path.replace(/^file:\/\//u, "");
-    const normalizedCwd = cwd.replace(/\/+$/u, "");
-    const relativeFromCwd =
-      normalizedCwd.length > 0 && cleaned.startsWith(`${normalizedCwd}/`)
-        ? cleaned.slice(normalizedCwd.length + 1)
-        : null;
-    if (relativeFromCwd !== null) {
-      openTab(ideFileTab(relativeFromCwd), preview, line);
-      return;
+    const relative = workspaceRelativeFilePath(cleaned, cwd);
+    const tab =
+      relative !== null
+        ? ideFileTab(relative)
+        : isHostPath(cleaned)
+          ? ideExternalFileTab(cleaned)
+          : ideFileTab(cleaned.replace(/^\.\//u, ""));
+    // A second click on a mounted tab does not remount its file query. Revalidate
+    // even if git restore or an external edit left HEAD unchanged.
+    if (activeTab?.id === tab.id || splitTab?.id === tab.id) {
+      refreshIdeFile(environmentId, cwd, tabPath(tab));
     }
-    const trimmedRelative = cleaned.replace(/^\.\//u, "");
-    openTab(
-      isHostPath(cleaned) ? ideExternalFileTab(cleaned) : ideFileTab(trimmedRelative),
-      preview,
-      line,
-    );
+    openTab(tab, preview, line);
   });
   const openLocation = useStableCallback((location: LspLocation) =>
     openTab(
@@ -944,6 +943,14 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers IDE keyboard shortcuts (Cmd/Ctrl+P Quick Open, Ctrl+G Go to Line, Alt+Left/Right navigation) on window while mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // CodeMirror's search field uses Ctrl+G for the next match. Don't also
+      // open Quick Open over the search panel.
+      if (
+        event.defaultPrevented &&
+        event.target instanceof Element &&
+        event.target.closest(".cm-search")
+      )
+        return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
         if (event.key.toLowerCase() === "o") {
           event.preventDefault();

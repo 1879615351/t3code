@@ -14,14 +14,20 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 
-import { optimisticFileAtom } from "~/components/files/projectFilesQueryState";
+import {
+  getProjectFileQueryAtom,
+  optimisticFileAtom,
+  getUnsavedProjectFileQueryData,
+} from "~/components/files/projectFilesQueryState";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { reviewEnvironment } from "~/state/review";
 import { useFilesystemReadAccess } from "~/state/filesystem";
-import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
 
 export interface IdeFileState {
   readonly diskRevision: string | null;
+  /** Do not consume a citation's line number against the previous checkout's text. */
+  readonly refreshing: boolean;
   /** Null while loading, and for a file that is missing or binary. */
   readonly contents: string | null;
   readonly missing: boolean;
@@ -37,6 +43,11 @@ const NO_FILE = Atom.make(AsyncResult.initial<ProjectReadFileResult, never>(fals
 const NO_REVISION = Atom.make(AsyncResult.initial<ReviewFileAtRefResult, never>(false));
 const NO_OPTIMISTIC_PATH = "";
 const isReadFileError = Schema.is(ProjectReadFileError);
+
+export function refreshIdeFile(environmentId: EnvironmentId, cwd: string, relativePath: string) {
+  if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)) return;
+  appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+}
 
 function failureOf(result: AsyncResult.AsyncResult<unknown, unknown>): unknown {
   return result._tag === "Failure" ? Cause.squash(result.cause) : null;
@@ -57,10 +68,7 @@ export function useIdeFile(
   const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const query =
     path !== null && access.canReadFiles
-      ? projectEnvironment.readFile({
-          environmentId,
-          input: { cwd, relativePath: path, allowMissing: true },
-        })
+      ? getProjectFileQueryAtom(environmentId, cwd, path)
       : NO_FILE;
   const result = useAtomValue(
     revisionedQuery(query, path === null ? undefined : workspaceRevision),
@@ -75,6 +83,7 @@ export function useIdeFile(
   const data = path === null ? null : (optimistic?.data ?? read);
   const missing = data?.exists === false;
   return {
+    refreshing: !optimistic && result.waiting,
     diskRevision: !optimistic && !result.waiting && !failure ? (read?.revision ?? null) : null,
     contents: data === null || missing || binary ? null : data.contents,
     missing,
@@ -100,6 +109,7 @@ export function useIdeFile(
 }
 
 export interface IdeRevisionState {
+  readonly refreshing: boolean;
   readonly contents: string | null;
   readonly missing: boolean;
   readonly binary: boolean;
@@ -129,6 +139,7 @@ export function useIdeFileAtRef(
   const data = AsyncResult.getOrElse(result, () => null);
   const failure = failureOf(result);
   return {
+    refreshing: result.waiting,
     contents: data !== null && data.exists && !data.binary ? data.contents : null,
     missing: data !== null && !data.exists,
     binary: data?.binary === true,

@@ -16,8 +16,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useQuietThreadProjection, useThreadCheckpointSummaries } from "~/state/entities";
 import { useTurnItemDetail } from "~/state/queries";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { projectEnvironment } from "~/state/projects";
+import { refreshIdeFile } from "./useIdeFile";
 import { cn } from "~/lib/utils";
 import {
   agentRunActivity,
@@ -79,12 +78,7 @@ export function useIdeAgentActivity(options: {
   const editItem = activity?.edit ? activity.files.get(activity.edit.path)?.at(-1) : undefined;
   const refresh = useStableCallback((path: string) => {
     if (!thread) return;
-    appAtomRegistry.refresh(
-      projectEnvironment.readFile({
-        environmentId: thread.environmentId,
-        input: { cwd, relativePath: path, allowMissing: true },
-      }),
-    );
+    refreshIdeFile(thread.environmentId, cwd, path);
   });
   const currentEvent = target
     ? JSON.stringify([
@@ -130,6 +124,7 @@ export function useIdeAgentActivity(options: {
     sameWorkspace,
     openFile: (path: string) => {
       pause();
+      refresh(path);
       setCommandId(null);
       options.openFile(path);
     },

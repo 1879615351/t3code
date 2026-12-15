@@ -223,13 +223,13 @@ function useSelectionActions(
   return extension;
 }
 
-function useRevealFor(workspaceKey: string, tabId: string) {
+function useRevealFor(workspaceKey: string, tabId: string, refreshing: boolean) {
   const reveal = useIdeWorkspaceStore((state) =>
     state.reveal?.workspaceKey === workspaceKey && state.reveal.tabId === tabId
       ? state.reveal
       : null,
   );
-  return reveal === null ? null : { line: reveal.line, requestId: reveal.requestId };
+  return refreshing || reveal === null ? null : { line: reveal.line, requestId: reveal.requestId };
 }
 
 const consumeReveal = (requestId: number) =>
@@ -628,7 +628,7 @@ function IdeFileTab(props: {
   );
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, context.onPendingChange);
-  const reveal = useRevealFor(workspaceKey, tab.id);
+  const reveal = useRevealFor(workspaceKey, tab.id, file.refreshing);
   const selectionActions = useSelectionActions(context, () => ({
     source: { path: relativePath },
     contents: file.contents ?? "",
@@ -1274,7 +1274,7 @@ function IdeReadOnlyTab(props: {
   const effectiveEnvironmentId =
     usingLocalFallback && primaryEnvironmentId ? primaryEnvironmentId : context.environmentId;
   const effectiveCwd = usingLocalFallback ? parentDir : context.cwd;
-  const reveal = useRevealFor(context.workspaceKey, tab.id);
+  const reveal = useRevealFor(context.workspaceKey, tab.id, file.refreshing);
   const selectionActions = useSelectionActions(context, () => ({
     source: ref === null ? { path } : { path, ref },
     contents: file.contents ?? "",

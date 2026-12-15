@@ -9,7 +9,7 @@ import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-import { useRightPanelStore } from "../rightPanelStore";
+import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
@@ -669,6 +669,28 @@ describe("ChatMarkdown workspace file opens", () => {
         undefined,
       ),
     );
+  });
+
+  it("resolves a split conversation's line link in its own checkout", async () => {
+    setup();
+    const guest = { ...threadRef, threadId: ThreadId.make("feature-thread") };
+    threadWorktrees.set(threadRef.threadId, "/work/main");
+    threadWorktrees.set(guest.threadId, "/work/feature");
+    const unhost = hostRightPanel(guest, threadRef);
+    try {
+      filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
+      using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+      await using screen = await renderText("[Source](src/index.ts#L17)", {
+        cwd: "/work/feature",
+        threadRef: guest,
+      });
+      await act(async () => screen.container.querySelector("a")!.click());
+      await vi.waitFor(() =>
+        expect(openFile).toHaveBeenCalledExactlyOnceWith(guest, "/work/feature/src/index.ts", 17),
+      );
+    } finally {
+      unhost();
+    }
   });
 });
 

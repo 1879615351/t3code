@@ -113,12 +113,21 @@ function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContex
   }
 }
 
-function matchesWhenClause(
-  whenAst: KeybindingWhenNode | undefined,
-  context: ShortcutMatchContext,
-): boolean {
-  if (!whenAst) return true;
-  return evaluateWhenNode(whenAst, context);
+function bindingApplies(binding: ResolvedKeybindingRule, context: ShortcutMatchContext): boolean {
+  // Saved rules replace defaults by command. Older chat.find rules lack
+  // !ideEditorFocus, so the window capture listener would steal CodeMirror's
+  // Find before it reaches the file or its search panel. Keep other remaps.
+  const { shortcut, whenAst } = binding;
+  if (
+    context.ideEditorFocus &&
+    binding.command === "chat.find" &&
+    shortcut.key === "f" &&
+    !shortcut.shiftKey &&
+    !shortcut.altKey &&
+    (shortcut.modKey || (context.isMac ? shortcut.metaKey : shortcut.ctrlKey))
+  )
+    return false;
+  return !whenAst || evaluateWhenNode(whenAst, context);
 }
 
 export function shortcutConflictKey(
@@ -177,7 +186,7 @@ export function effectiveShortcutsForCommand(
     if (!binding) continue;
     const key = binding.shortcut.key;
     if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
+    if (!bindingApplies(binding, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
     const conflictKey = shortcutConflictKey(shortcut, platform);
@@ -318,7 +327,7 @@ function matchShortcutCommand(
     const bindingContext = readContext();
     const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
     if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
-    if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
+    if (!bindingApplies(binding, bindingContext)) continue;
     return binding.command;
   }
   return null;

@@ -23,10 +23,29 @@ test(
     await write("file.txt", "feature\n");
     await git("commit", "-am", "Feature tip");
     await git("switch", "main");
-    const thread = await t3.thread({ project, title: "Git checkout", messages: ["first"] });
+    const thread = await t3.thread({
+      project,
+      title: "Git checkout",
+      messages: ['See :codex-file-citation{path="file.txt" line_range_start="1"}'],
+    });
     await t3.open(thread);
     await screen.getByRole("button", "Toggle IDE mode", { exact: true }).tap();
-    await screen.getByRole("treeitem", "file.txt").tap();
+    await screen.getByRole("button", /^Agent See/).tap();
+    const link = screen.getByRole("link", /^file\.txt/);
+    const editor = browser.locator("[data-ide-workspace] .cm-content");
+    await link.tap();
+    await expect(editor).toContainText("base");
+    // A saved edit must stop masking later on-disk content, even when HEAD didn't move.
+    await editor.click();
+    await browser.keyboard.press("Control+a");
+    await browser.keyboard.type("saved locally");
+    await expect
+      .poll(async () => (await git("diff", "--", "file.txt")).stdout)
+      .toContain("+saved locally");
+    await git("restore", "--", "file.txt");
+    await link.tap();
+    await expect(editor).toContainText("base");
+    await expect(editor).not.toContainText("saved locally");
     await screen.getByRole("button", "Source control", { exact: true }).tap();
     const panel = browser.locator('aside[aria-label="IDE side panel"]');
     const button = (name: string) => panel.getByRole("button", name, { exact: true });
@@ -35,11 +54,13 @@ test(
     await branch("main").tap();
     await screen.getByRole("option", "topic", { exact: true }).tap();
     await expect(branch("topic")).toBeEnabled();
+    await expect(editor).toContainText("feature");
     // One row in the file history, one in the repository history.
     await expect(panel.getByText("Feature tip", { exact: true })).toHaveCount(2);
     expect((await git("branch", "--show-current")).stdout.trim()).toBe("topic");
     await git("switch", "main");
     await expect(branch("main")).toBeEnabled();
+    await expect(editor).toContainText("base");
     await expect(panel.getByText("Feature tip", { exact: true })).toHaveCount(0);
     await git("commit", "--allow-empty", "-m", "Terminal empty commit");
     await expect(panel).toContainText("Terminal empty commit");

@@ -316,6 +316,41 @@ describe("model picker navigation helpers", () => {
 });
 
 describe("chat/editor shortcuts", () => {
+  it.each(["Linux x86_64", "Win32", "MacIntel"])(
+    "leaves Find to the IDE with pre-IDE settings on %s",
+    (platform) => {
+      const find = event({
+        key: "f",
+        ctrlKey: platform !== "MacIntel",
+        metaKey: platform === "MacIntel",
+      });
+      // Upgraded profiles still bind chat.find with only the terminal and preview exclusions.
+      const saved = mergeWithDefaultKeybindings(
+        compileResolvedKeybindingsConfig([
+          { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+          { key: "mod+alt+f", command: "chat.find" },
+        ]),
+      );
+      const editor = { platform, context: { ideEditorFocus: true, editableFocus: true } };
+      assert.isNull(resolveShortcutCommand(find, saved, editor));
+      assert.strictEqual(
+        resolveShortcutCommand(find, saved, {
+          platform,
+          context: { editableFocus: true, composerFocus: true },
+        }),
+        "chat.find",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand({ ...find, altKey: true }, saved, editor),
+        "chat.find",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand({ ...find, shiftKey: true }, saved, editor),
+        "projectSearch.toggle",
+      );
+    },
+  );
+
   it("preserves a user-configured thread panel shortcut instead of its default", () => {
     const bindings = mergeWithDefaultKeybindings(
       compile([

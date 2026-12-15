@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import type { IdeLineTarget } from "./components/ide/ideCitation";
 import type { IdeHistoryLink } from "./components/ide/ideHistoryLink";
 import { resolveStorage } from "./lib/storage";
 
@@ -47,6 +48,7 @@ export interface IdeRevealRequest {
   readonly workspaceKey: string;
   readonly tabId: string;
   readonly line: number;
+  readonly excerpt?: readonly string[];
   readonly requestId: number;
 }
 
@@ -87,7 +89,7 @@ interface IdeWorkspaceStore {
   readonly openTab: (
     workspaceKey: string,
     spec: IdeTabSpec,
-    options?: { readonly preview?: boolean; readonly line?: number },
+    options?: { readonly preview?: boolean; readonly line?: IdeLineTarget },
   ) => void;
   readonly consumeReveal: (requestId: number) => void;
   readonly keepTab: (workspaceKey: string, tabId: string) => void;
@@ -285,7 +287,13 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
                 : {
                     workspaceKey,
                     tabId: spec.id,
-                    line: Math.max(1, Math.trunc(options.line)),
+                    line: Math.max(
+                      1,
+                      Math.trunc(
+                        typeof options.line === "number" ? options.line : options.line.line,
+                      ),
+                    ),
+                    ...(typeof options.line === "number" ? {} : { excerpt: options.line.excerpt }),
                     requestId: ++lastRevealRequestId,
                   },
           };
@@ -408,7 +416,7 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
 
 type IdeFileOpener = (
   target: string | IdeTabSpec,
-  line: number | undefined,
+  line: IdeLineTarget | undefined,
   preview: boolean,
 ) => void;
 
@@ -427,7 +435,7 @@ export function routeThreadFileOpensToIde(threadKey: string, open: IdeFileOpener
 export function openThreadFileInIde(
   threadKey: string,
   target: string | IdeTabSpec,
-  line: number | undefined,
+  line: IdeLineTarget | undefined,
   preview: boolean,
 ): boolean {
   const open = ideFileOpeners.get(threadKey);

@@ -232,7 +232,7 @@ function useRevealFor(workspaceKey: string, tabId: string, refreshing: boolean) 
       ? state.reveal
       : null,
   );
-  return refreshing || reveal === null ? null : { line: reveal.line, requestId: reveal.requestId };
+  return refreshing ? null : reveal;
 }
 
 const consumeReveal = (requestId: number) =>

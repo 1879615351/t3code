@@ -11,7 +11,19 @@ import { run } from "./shell.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const answers = [
-  "Inspect [code.txt](src/code.txt#L3) and [removed.txt](removed.txt#L2).",
+  [
+    "Inspect [code.txt](src/code.txt#L3) and [removed.txt](removed.txt#L2).",
+    "",
+    "对应 [src/engine.cpp:631](<workspace>/src/engine.cpp#L631)。",
+    "",
+    "检查连续的节点。",
+    "",
+    "```cpp",
+    'first.kind == "input" &&',
+    'nodes[i + 1].kind == "filter" &&',
+    'nodes[i + 2].kind == "output"',
+    "```",
+  ].join("\n"),
   "On main see [code.txt](<workspace>/src/code.txt:1).",
 ];
 
@@ -49,6 +61,14 @@ test(
     );
     const project = await t3.project("demo", {
       "src/code.txt": "other branch\nsecond\nwrong line\n",
+      "src/engine.cpp": [
+        ...Array<string>(630).fill("// padding"),
+        "const auto oldLocation = 631;",
+        ...Array<string>(69).fill("// padding"),
+        '    first.kind == "input" &&',
+        '    graph.nodes[i + 1].kind == "filter" &&',
+        '    graph.nodes[i + 2].kind == "output" &&',
+      ].join("\n"),
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": transcript,
     });
@@ -147,6 +167,14 @@ test(
     await first.tap();
     await expect(editor).toContainText("answer line");
     await expect(screen.getByText("Ln 3, Col 1", { exact: true })).toBeVisible();
+    const wrong = screen.getByRole("link", /^engine\.cpp.*L631/);
+    await wrong.tap();
+    await expect(screen.getByText("Ln 701, Col 1", { exact: true })).toBeVisible();
+    await expect(editor).toContainText('first.kind == "input"');
+    await app.screenshot("matched-source");
+    await screen.getByRole("button", "Go to line 631", { exact: true }).tap();
+    await expect(screen.getByText("Ln 631, Col 1", { exact: true })).toBeVisible();
+    await expect(editor).toContainText("const auto oldLocation = 631;");
     expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
     expect(await NodeFSP.readFile(NodePath.join(project, "src/code.txt"), "utf8")).toBe(
       "keep this local edit\n",

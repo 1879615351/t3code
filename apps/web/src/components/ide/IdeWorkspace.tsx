@@ -74,6 +74,7 @@ import { remoteWorkspaceEnvironment } from "~/state/remoteWorkspace";
 import { usePreparedConnection } from "~/state/session";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
+import type { IdeLineTarget } from "./ideCitation";
 import { refreshIdeFile } from "./useIdeFile";
 import { IDE_LANGUAGE_LABELS, ideLanguageForPath } from "./editor/languages";
 import { ideFixDiagnosticsDraft } from "./ideAgentActions";
@@ -558,7 +559,7 @@ function EmptyEditor(props: { readonly shortcuts: IdeWorkspaceProps["shortcuts"]
 
 interface IdeNavHistoryEntry {
   readonly spec: IdeTabSpec;
-  readonly line?: number;
+  readonly line?: IdeLineTarget;
 }
 
 interface IdeNavHistoryState {
@@ -818,7 +819,7 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     edge: "right",
   });
 
-  const pushNavHistory = useStableCallback((spec: IdeTabSpec, line?: number) => {
+  const pushNavHistory = useStableCallback((spec: IdeTabSpec, line?: IdeLineTarget) => {
     setNavHistory((current) => {
       const base = current.key === workspaceKey ? current.state : EMPTY_NAV_HISTORY;
       const top = base.entries[base.index];
@@ -845,7 +846,7 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     else if (problemsOpen) useIdeWorkspaceStore.getState().toggleRailView("problems");
   });
   const openTab = useStableCallback(
-    (spec: IdeTabSpec, preview: boolean, line?: number, recordHistory = true) => {
+    (spec: IdeTabSpec, preview: boolean, line?: IdeLineTarget, recordHistory = true) => {
       showTab(spec);
       if (recordHistory) pushNavHistory(spec, line);
       useIdeWorkspaceStore.getState().openTab(workspaceKey, spec, {
@@ -863,7 +864,7 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     openTab(target.spec, false, target.line, false);
   });
   const openPath = useStableCallback(
-    (path: string | IdeTabSpec, line: number | undefined, preview: boolean) => {
+    (path: string | IdeTabSpec, line: IdeLineTarget | undefined, preview: boolean) => {
       if (typeof path !== "string") {
         openTab(path, preview, line);
         return;

@@ -12769,8 +12769,8 @@
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
-  "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
+  "421b5e095f71e924": [["path"], " (local · read-only)"],
   "83764f25edbbb384": [["path"], " at ", ["ref"], " (read-only)"],
   "5f69f486eb21cd24": "(none)",
   "6937624a3afa6ea8": "Working tree",
@@ -22655,6 +22655,8 @@
   "8a87fc86137536a5": "シート",
   "397d7cee615a9376": [["count"], " ページ以上"],
   "36e79f10e316305e": "プレビューは 1,000 ページまでに限られます。",
+  "b64d097ca6c1f21a": ["返信のコードは ", ["line"], " 行目に一致しました"],
+  "710a2d94150a7687": [["line"], " 行目に移動"],
   "54be3592ceac7c09": [
     [
       "total",

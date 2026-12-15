@@ -1,9 +1,13 @@
 import { Compartment, EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { useGT } from "gt-react";
+import { XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { Button } from "~/components/ui/button";
+import { resolveCitationLine } from "../ideCitation";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useIdeWorkspaceStore } from "~/ideWorkspaceStore";
+import { useIdeWorkspaceStore, type IdeRevealRequest } from "~/ideWorkspaceStore";
 
 import {
   type IdeCursorInfo,
@@ -26,7 +30,7 @@ interface CodeMirrorEditorProps {
   readonly contents: string;
   readonly readOnly: boolean;
   readonly dark: boolean;
-  readonly reveal: { readonly line: number; readonly requestId: number } | null;
+  readonly reveal: IdeRevealRequest | null;
   /** Read once per mount; keep handlers in them stable. */
   readonly extensions?: Extension;
   readonly onChange?: (contents: string) => void;
@@ -36,7 +40,18 @@ interface CodeMirrorEditorProps {
   readonly onViewChange?: (view: EditorView | null) => void;
 }
 
+function goToLine(view: EditorView, number: number) {
+  const line = view.state.doc.line(Math.min(number, view.state.doc.lines));
+  view.dispatch({
+    selection: { anchor: line.from },
+    effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+  });
+  view.focus();
+}
+
 export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
+  const gt = useGT();
+  const [correction, setCorrection] = useState<{ original: number; match: number } | null>(null);
   const { cacheKey, path, contents, readOnly, dark, reveal } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -153,20 +168,47 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
     if (view) syncEditorContents(view, contents);
   }, [contents]);
 
+  const excerpt = reveal?.excerpt;
   const revealLine = reveal?.line;
   const revealRequestId = reveal?.requestId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the CodeMirror caret to a requested line, once per request
   useEffect(() => {
     const view = viewRef.current;
     if (!view || revealLine === undefined || revealRequestId === undefined) return;
-    const line = view.state.doc.line(Math.min(revealLine, view.state.doc.lines));
-    view.dispatch({
-      selection: { anchor: line.from },
-      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
-    });
-    view.focus();
+    const match = excerpt ? resolveCitationLine(view.state.doc, revealLine, excerpt) : revealLine;
+    setCorrection(match === revealLine ? null : { original: revealLine, match });
+    goToLine(view, match);
     handleRevealHandled(revealRequestId);
-  }, [handleRevealHandled, revealLine, revealRequestId]);
+  }, [excerpt, handleRevealHandled, revealLine, revealRequestId]);
 
-  return <div ref={hostRef} className="h-full min-h-0 min-w-0" data-ide-editor />;
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {correction ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-muted/40 px-2 py-1 text-3xs">
+          <span role="status" className="mr-auto">
+            {gt`Code in reply matched line ${{ line: correction.match }}`}
+          </span>
+          <Button
+            size="micro"
+            variant="outline"
+            onClick={() => {
+              if (viewRef.current) goToLine(viewRef.current, correction.original);
+              setCorrection(null);
+            }}
+          >
+            {gt`Go to line ${{ line: correction.original }}`}
+          </Button>
+          <Button
+            size="icon-micro"
+            variant="ghost"
+            aria-label={gt`Dismiss`}
+            onClick={() => setCorrection(null)}
+          >
+            <XIcon />
+          </Button>
+        </div>
+      ) : null}
+      <div ref={hostRef} className="min-h-0 min-w-0 flex-1" data-ide-editor />
+    </div>
+  );
 }

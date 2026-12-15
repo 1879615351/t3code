@@ -14443,8 +14443,8 @@
   "bdd08adf64d641fe": ["Renamed symbol in ", ["count"], " file(s)"],
   "bb834aece2d61494": "New symbol name",
   "30d4d885023d339b": ["This file did not exist at ", ["ref"], "."],
-  "421b5e095f71e924": [["path"], " (local · read-only)"],
   "3177301466bb7018": [["path"], " (read-only)"],
+  "421b5e095f71e924": [["path"], " (local · read-only)"],
   "83764f25edbbb384": [["path"], " at ", ["ref"], " (read-only)"],
   "5f69f486eb21cd24": "(none)",
   "6937624a3afa6ea8": "Working tree",
@@ -25302,6 +25302,8 @@
   "8a87fc86137536a5": "Arkusze",
   "397d7cee615a9376": [["count"], "+ stron"],
   "36e79f10e316305e": "Podgląd ograniczony do 1000 stron.",
+  "b64d097ca6c1f21a": ["Kod z odpowiedzi znaleziono w wierszu ", ["line"]],
+  "710a2d94150a7687": ["Przejdź do wiersza ", ["line"]],
   "54be3592ceac7c09": [
     [
       "total",

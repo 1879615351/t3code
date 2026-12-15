@@ -1,6 +1,8 @@
+import { Text } from "@codemirror/state";
 import { CheckpointRef, CheckpointScopeId, RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import { replyCodeExcerpt, resolveCitationLine } from "./ideCitation";
 import { resolveIdeHistoryLink } from "./ideHistoryLink";
 
 const runId = RunId.make("first");
@@ -104,5 +106,34 @@ describe("assistant file history", () => {
         },
       }),
     ).toBeNull();
+  });
+});
+
+describe("assistant source line citations", () => {
+  const link = "[file.cpp:1](/workspace/file.cpp#L1)";
+  const quote = ['first.kind == "input" &&', 'nodes[i].kind == "output"'];
+  const block = ["```cpp", ...quote, "```"].join("\r\n");
+  const padding = Array<string>(10).fill("/* other code */");
+
+  it("associates a short explanation with the next code block, not another citation or section", () => {
+    const excerpt = (between: string) =>
+      replyCodeExcerpt(link + between + "\r\n" + block, link.length);
+    expect(excerpt("。\r\n\r\n检查类型。")).toEqual(quote);
+    expect(excerpt("\n\n## Another example")).toBeUndefined();
+    expect(excerpt(" and [other](/src/other.ts:5)")).toBeUndefined();
+    expect(excerpt("\n\n```diff\n+new\n```")).toBeUndefined();
+    expect(replyCodeExcerpt(link + "\n```cpp\nreturn 1;\n```", link.length)).toBeUndefined();
+  });
+
+  it("only relocates a unique matching sequence and preserves a nearby scope's start", () => {
+    const source = ['    first.kind == "input" &&', '    graph.nodes[i].kind == "output" &&'];
+    const doc = Text.of([...padding, ...source]);
+    expect(resolveCitationLine(doc, 1, quote)).toBe(11);
+    expect(resolveCitationLine(doc, 9, quote)).toBe(9);
+    expect(resolveCitationLine(doc, 11, quote)).toBe(11);
+    expect(resolveCitationLine(Text.of([...padding, ...source, ...source]), 1, quote)).toBe(1);
+    expect(resolveCitationLine(Text.of([...padding, source[0]!, "something else"]), 1, quote)).toBe(
+      1,
+    );
   });
 });

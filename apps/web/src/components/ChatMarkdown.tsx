@@ -169,6 +169,7 @@ import {
   openThreadFileInIde,
   useIdeWorkspaceStore,
 } from "../ideWorkspaceStore";
+import { replyCodeExcerpt, type IdeLineTarget } from "./ide/ideCitation";
 import { resolveIdeHistoryLink } from "./ide/ideHistoryLink";
 import { readThreadProjection, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
@@ -995,6 +996,7 @@ function useChatMarkdownState(
     fileLinkMeta: MarkdownFileLinkMeta,
     panelPath: string,
     media: boolean,
+    sourceEnd?: number,
   ) => {
     if (!threadRef) return;
     // A split conversation can share another checkout's panel. Resolve against
@@ -1011,6 +1013,7 @@ function useChatMarkdownState(
     // can now point at a different file. Only the IDE can display a revision tab.
     const panelKey = scopedThreadKey(panelRef);
     const ide = useIdeWorkspaceStore.getState();
+    let line: IdeLineTarget | undefined = fileLinkMeta.line;
     if (
       assistantRunId &&
       !media &&
@@ -1018,6 +1021,15 @@ function useChatMarkdownState(
       ide.mode === "ide" &&
       panelRef.environmentId === threadRef.environmentId
     ) {
+      if (
+        line !== undefined &&
+        sourceEnd !== undefined &&
+        fileLinkMeta.endLine === undefined &&
+        fileLinkMeta.column === undefined
+      ) {
+        const excerpt = replyCodeExcerpt(text, sourceEnd);
+        if (excerpt) line = { line, excerpt };
+      }
       const projection = readThreadProjection(threadRef);
       const project = projects.find(
         (entry) =>
@@ -1037,7 +1049,6 @@ function useChatMarkdownState(
         });
       if (history) {
         useRightPanelStore.getState().markUserAction(panelRef);
-        const line = fileLinkMeta.line;
         const tab = ideHistoryTab(history);
         if (!openThreadFileInIde(panelKey, tab, line, false)) {
           // The user can click a message before the lazy IDE has mounted its opener.
@@ -1054,14 +1065,11 @@ function useChatMarkdownState(
       panelRoot !== undefined
         ? cwd !== panelRoot
         : scopedThreadKey(panelRef) !== scopedThreadKey(threadRef);
-    const openAt = (path: string) =>
-      useRightPanelStore
-        .getState()
-        .openFile(
-          threadRef,
-          cwd && resolveFromMessage ? resolveWorkspaceFilePath(path, cwd) : path,
-          fileLinkMeta.line,
-        );
+    const openAt = (path: string) => {
+      const target = cwd && resolveFromMessage ? resolveWorkspaceFilePath(path, cwd) : path;
+      if (typeof line === "object" && openThreadFileInIde(panelKey, target, line, false)) return;
+      useRightPanelStore.getState().openFile(threadRef, target, fileLinkMeta.line);
+    };
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1089,6 +1097,7 @@ function useChatMarkdownState(
     // that follows a link's own label.
     spoken: boolean,
     mediaSource?: string,
+    sourceEnd?: number,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1159,7 +1168,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path, canPreviewMedia)}
+        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path, canPreviewMedia, sourceEnd)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -1296,6 +1305,7 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+        node.position?.end.offset,
       );
     }
   }
@@ -1800,6 +1810,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       copyMarkdown,
       labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
+      end,
     );
     return labelledWithFile ? (
       chip

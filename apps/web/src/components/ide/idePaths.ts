@@ -58,4 +58,10 @@ export function repoPathToWorkspacePath(
   return repoPath.startsWith(prefix) ? repoPath.slice(prefix.length) : null;
 }
 
-export const shortRef = (ref: string) => (/^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 7) : ref);
+export function shortRef(ref: string): string {
+  if (/^[0-9a-f]{40,64}$/.test(ref)) return ref.slice(0, 7);
+  const time = /^HEAD@\{(\d{10})\}$/.exec(ref)?.[1];
+  return time
+    ? new Date(Number(time) * 1000).toLocaleDateString()
+    : ref.replace(/^refs\/heads\//, "");
+}

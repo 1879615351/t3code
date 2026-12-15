@@ -180,6 +180,8 @@ export const ReviewFileAtRefInput = Schema.Struct({
   cwd: NonBlankString,
   relativePath: ReviewFilePath,
   ref: ReviewRevision,
+  /** Resolve an abbreviated chat link only when the revision contains one matching path. */
+  matchPathSuffix: Schema.optionalKey(Schema.Boolean),
 });
 export type ReviewFileAtRefInput = typeof ReviewFileAtRefInput.Type;
 

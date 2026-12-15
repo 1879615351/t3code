@@ -178,7 +178,9 @@ function TabLabel(props: { readonly tab: IdeTabSpec }) {
       return (
         <>
           <span className="truncate">{name}</span>
-          <span className="shrink-0 font-mono text-muted-foreground">{shortRef(tab.ref)}</span>
+          <span className="shrink-0 font-mono text-muted-foreground">
+            {tab.history?.turn ? gt`Turn ${{ count: tab.history.turn }}` : shortRef(tab.ref)}
+          </span>
         </>
       );
     case "diff": {
@@ -203,7 +205,7 @@ function tabTitle(tab: IdeTabSpec): string {
     case "external-file":
       return tabPath(tab);
     case "file-revision":
-      return `${tab.relativePath} @ ${tab.ref}`;
+      return `${tab.relativePath} @ ${tab.history?.turn ? `#${tab.history.turn}` : tab.ref}`;
     case "diff":
       return `${tab.base ? `${tab.base.ref ?? "working tree"}:${tab.base.path}` : "∅"} ↔ ${
         tab.head ? `${tab.head.ref ?? "working tree"}:${tab.head.path}` : "∅"
@@ -860,22 +862,28 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     setNavHistory({ key: workspaceKey, state: { entries: base.entries, index: nextIndex } });
     openTab(target.spec, false, target.line, false);
   });
-  const openPath = useStableCallback((path: string, line: number | undefined, preview: boolean) => {
-    const cleaned = path.replace(/^file:\/\//u, "");
-    const relative = workspaceRelativeFilePath(cleaned, cwd);
-    const tab =
-      relative !== null
-        ? ideFileTab(relative)
-        : isHostPath(cleaned)
-          ? ideExternalFileTab(cleaned)
-          : ideFileTab(cleaned.replace(/^\.\//u, ""));
-    // A second click on a mounted tab does not remount its file query. Revalidate
-    // even if git restore or an external edit left HEAD unchanged.
-    if (activeTab?.id === tab.id || splitTab?.id === tab.id) {
-      refreshIdeFile(environmentId, cwd, tabPath(tab));
-    }
-    openTab(tab, preview, line);
-  });
+  const openPath = useStableCallback(
+    (path: string | IdeTabSpec, line: number | undefined, preview: boolean) => {
+      if (typeof path !== "string") {
+        openTab(path, preview, line);
+        return;
+      }
+      const cleaned = path.replace(/^file:\/\//u, "");
+      const relative = workspaceRelativeFilePath(cleaned, cwd);
+      const tab =
+        relative !== null
+          ? ideFileTab(relative)
+          : isHostPath(cleaned)
+            ? ideExternalFileTab(cleaned)
+            : ideFileTab(cleaned.replace(/^\.\//u, ""));
+      // A second click on a mounted tab does not remount its file query. Revalidate
+      // even if git restore or an external edit left HEAD unchanged.
+      if (activeTab?.id === tab.id || splitTab?.id === tab.id) {
+        refreshIdeFile(environmentId, cwd, tabPath(tab));
+      }
+      openTab(tab, preview, line);
+    },
+  );
   const openLocation = useStableCallback((location: LspLocation) =>
     openTab(
       location.external ? ideExternalFileTab(location.path) : ideFileTab(location.path),
@@ -906,7 +914,7 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
   });
   const handleGoToLine = useStableCallback((line: number) => {
     if (!activeTab) return;
-    if (activeTab.kind === "file" || activeTab.kind === "external-file") {
+    if (activeTab.kind !== "diff") {
       openTab(activeTab, false, line);
     }
   });
@@ -1039,6 +1047,7 @@ export default function IdeWorkspace({ setToolHost, ...props }: IdeWorkspaceProp
     lsp,
     dismissedInstallServers,
     onDismissInstallBanner: handleDismissInstallBanner,
+    onOpenPath: openPath,
     onOpenLocation: openLocation,
     onShowReferences: showReferences,
     onOpenCommitDiff: openCommitDiff,

@@ -360,11 +360,12 @@ export function waitForProjectRemoval(ref: ScopedProjectRef, timeoutMs = 5_000):
 }
 
 /** The thread's loaded timeline, for a handler that reads it once instead of subscribing. */
+export function readThreadProjection(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+}
+
 export function readThreadTurnItems(ref: ScopedThreadRef) {
-  return (
-    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
-      .visibleTurnItems ?? []
-  );
+  return readThreadProjection(ref)?.visibleTurnItems ?? [];
 }
 
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {

@@ -52,6 +52,7 @@ import {
   AuthPreviewOperateScope,
   type EditorId,
   type EnvironmentId,
+  type RunId,
   type ServerConfig,
   type ScopedThreadRef,
   type ServerProviderSkill,
@@ -162,7 +163,14 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
-import { readThreadShell, useProjects } from "../state/entities";
+import {
+  ideHistoryTab,
+  ideWorkspaceKey,
+  openThreadFileInIde,
+  useIdeWorkspaceStore,
+} from "../ideWorkspaceStore";
+import { resolveIdeHistoryLink } from "./ide/ideHistoryLink";
+import { readThreadProjection, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
@@ -259,6 +267,7 @@ interface ChatMarkdownProps {
   inline?: boolean;
   text: string;
   cwd: string | undefined;
+  assistantRunId?: RunId | null | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
@@ -594,6 +603,7 @@ function useChatMarkdownState(
     inline = false,
     cwd,
     agentDirectories,
+    assistantRunId,
     threadRef,
     pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
@@ -981,7 +991,11 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+    media: boolean,
+  ) => {
     if (!threadRef) return;
     // A split conversation can share another checkout's panel. Resolve against
     // the message's cwd before passing the path to that panel.
@@ -993,6 +1007,49 @@ function useChatMarkdownState(
         (project) =>
           project.environmentId === panelRef.environmentId && project.id === shell?.projectId,
       )?.workspaceRoot;
+    // Resolve the original turn before searching the live checkout, where a namesake
+    // can now point at a different file. Only the IDE can display a revision tab.
+    const panelKey = scopedThreadKey(panelRef);
+    const ide = useIdeWorkspaceStore.getState();
+    if (
+      assistantRunId &&
+      !media &&
+      panelRoot &&
+      ide.mode === "ide" &&
+      panelRef.environmentId === threadRef.environmentId
+    ) {
+      const projection = readThreadProjection(threadRef);
+      const project = projects.find(
+        (entry) =>
+          entry.environmentId === threadRef.environmentId &&
+          entry.id === projection?.thread.projectId,
+      );
+      const history =
+        projection &&
+        resolveIdeHistoryLink({
+          projection,
+          runId: assistantRunId,
+          absolutePath: fileLinkMeta.filePath,
+          lookup: fileLinkMeta.workspaceLookupPath !== null,
+          cwd,
+          rootIsRepository: !!project?.repositoryIdentity,
+          trackedFolders: projection.thread.worktreePath ? [] : (project?.trackedFolders ?? []),
+        });
+      if (history) {
+        useRightPanelStore.getState().markUserAction(panelRef);
+        const line = fileLinkMeta.line;
+        const tab = ideHistoryTab(history);
+        if (!openThreadFileInIde(panelKey, tab, line, false)) {
+          // The user can click a message before the lazy IDE has mounted its opener.
+          ide.openTab(
+            ideWorkspaceKey(panelRef.environmentId, panelRoot),
+            tab,
+            line === undefined ? {} : { line },
+          );
+        }
+        return;
+      }
+    }
     const resolveFromMessage =
       panelRoot !== undefined
         ? cwd !== panelRoot
@@ -1014,7 +1071,6 @@ function useChatMarkdownState(
       return;
     }
     // Anything the user opens in this panel meanwhile, such as a file from the picker, wins.
-    const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
     void (async () => {
       const match = await findWorkspaceFileMatch(fileLinkMeta);
@@ -1103,7 +1159,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path, canPreviewMedia)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -1136,6 +1192,7 @@ function useChatMarkdownState(
 
   const componentState = {
     agentDirectories,
+    assistantRunId,
     canOperateHost,
     canOperatePreview,
     cwd,
@@ -2077,9 +2134,15 @@ function PreviewableMarkdownFence({
   const gt = useGT();
   const [showPreview, setShowPreview] = useState(false);
   const rendered = showPreview && !isStreaming;
-  const { agentDirectories, cwd, expandMedia, headingLevelOffset, resolvedTheme, threadRef } = use(
-    ChatMarkdownRendererContext,
-  );
+  const {
+    agentDirectories,
+    assistantRunId,
+    cwd,
+    expandMedia,
+    headingLevelOffset,
+    resolvedTheme,
+    threadRef,
+  } = use(ChatMarkdownRendererContext);
   const label = rendered ? gt`Show markdown source` : gt`Show rendered markdown`;
 
   return (
@@ -2115,6 +2178,7 @@ function PreviewableMarkdownFence({
           text={maskMarkdownFrontmatter(code)}
           cwd={cwd}
           agentDirectories={agentDirectories}
+          assistantRunId={assistantRunId}
           threadRef={threadRef}
           headingLevelOffset={headingLevelOffset}
           onImageExpand={expandMedia}

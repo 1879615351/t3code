@@ -109,6 +109,8 @@ export function useIdeFile(
 }
 
 export interface IdeRevisionState {
+  readonly relativePath: string | null;
+  readonly ref: string | null;
   readonly refreshing: boolean;
   readonly contents: string | null;
   readonly missing: boolean;
@@ -125,11 +127,15 @@ export function useIdeFileAtRef(
   path: string | null,
   ref: string | null,
   workspaceRevision: string | null,
+  matchPathSuffix = false,
 ): IdeRevisionState {
   const resolve = useMessages();
   const query =
     path !== null && ref !== null
-      ? reviewEnvironment.fileAtRef({ environmentId, input: { cwd, relativePath: path, ref } })
+      ? reviewEnvironment.fileAtRef({
+          environmentId,
+          input: { cwd, relativePath: path, ref, ...(matchPathSuffix ? { matchPathSuffix } : {}) },
+        })
       : null;
   const result = useAtomValue(
     query === null
@@ -139,6 +145,8 @@ export function useIdeFileAtRef(
   const data = AsyncResult.getOrElse(result, () => null);
   const failure = failureOf(result);
   return {
+    relativePath: data?.relativePath ?? null,
+    ref: data?.ref ?? null,
     refreshing: result.waiting,
     contents: data !== null && data.exists && !data.binary ? data.contents : null,
     missing: data !== null && !data.exists,

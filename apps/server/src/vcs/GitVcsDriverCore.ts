@@ -7955,7 +7955,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "File path must stay in the workspace.",
       );
     }
-    const object = `${input.ref}:./${input.relativePath.replaceAll("\\", "/")}`;
     const absent = {
       relativePath: input.relativePath,
       ref: input.ref,
@@ -7964,9 +7963,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       binary: false,
       truncated: false,
     };
-    const type = yield* executeGit(`${operation}.type`, input.cwd, ["cat-file", "-t", object], {
-      allowNonZeroExit: true,
-    });
+    let ref = input.ref;
+    // A dated HEAD from a turn without a snapshot must not resolve to a checkout
+    // newer than the turn. Git's normal @{date} syntax can return its oldest entry.
+    const timestamp = /^HEAD@\{(\d{10})\}$/.exec(ref)?.[1];
+    if (timestamp) {
+      const entry = yield* executeGit(
+        operation,
+        input.cwd,
+        ["log", "-g", "-1", "--format=%H", `--until=@${timestamp}`, "HEAD", "--"],
+        { allowNonZeroExit: true },
+      );
+      ref = entry.stdout.trim();
+      if (entry.exitCode !== 0 || !/^[0-9a-f]{40,64}$/.test(ref)) return absent;
+    }
+    let relativePath = input.relativePath.replaceAll("\\", "/");
+    const object = () => `${ref}:./${relativePath}`;
+    const fileType = () =>
+      executeGit(`${operation}.type`, input.cwd, ["cat-file", "-t", object()], {
+        allowNonZeroExit: true,
+      });
+    let type = yield* fileType();
+    if (type.exitCode !== 0 && input.matchPathSuffix) {
+      // Only enumerate on a literal miss. Never use a live file index, an ambiguous
+      // basename, or a partial listing to choose a file from an older checkout.
+      const tree = yield* executeGit(
+        `${operation}.paths`,
+        input.cwd,
+        ["ls-tree", "-rz", "--name-only", ref, "--", "."],
+        { allowNonZeroExit: true, maxOutputBytes: 8 * 1024 * 1024 },
+      );
+      if (tree.exitCode !== 0 || tree.stdoutTruncated) return absent;
+      const suffix = `/${relativePath}`;
+      const matches = tree.stdout.split("\0").filter((path) => path.endsWith(suffix));
+      const match = matches[0];
+      if (matches.length !== 1 || !match || !isContainedRelativePath(match)) return absent;
+      relativePath = match;
+      type = yield* fileType();
+    }
     if (type.exitCode !== 0) return absent;
     if (type.stdout.trim() !== "blob") {
       return yield* reviewHistoryError(
@@ -7975,12 +8009,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "The path is not a file at that revision.",
       );
     }
-    const blob = yield* executeGit(`${operation}.blob`, input.cwd, ["cat-file", "blob", object], {
+    const blob = yield* executeGit(`${operation}.blob`, input.cwd, ["cat-file", "blob", object()], {
       maxOutputBytes: REVIEW_FILE_AT_REF_MAX_BYTES,
     });
     const binary = blob.stdout.includes("\0");
     return {
       ...absent,
+      relativePath,
+      ref,
       contents: binary ? "" : blob.stdout,
       exists: true,
       binary,

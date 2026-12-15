@@ -715,6 +715,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "sent-message";
+      runId: RunId | null;
       id: string;
       createdAt: string;
       text: string;
@@ -2468,6 +2469,7 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
+        runId: timelineEntry.runId,
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
@@ -3111,7 +3113,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return a.runId === bs.runId && a.createdAt === bs.createdAt && a.text === bs.text;
     }
 
     case "mcp-app": {

@@ -2452,6 +2452,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect(
+      "resolves abbreviated links in the selected checkout and refuses ambiguous history",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* git(cwd, ["init", "-q"]);
+          yield* git(cwd, ["config", "user.name", "Scenario"]);
+          yield* git(cwd, ["config", "user.email", "scenario@example.invalid"]);
+          yield* writeTextFile(cwd, "src/example.ts", "original\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "first"], {
+            GIT_COMMITTER_DATE: "2024-01-01T00:00:00Z",
+          });
+          const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* writeTextFile(cwd, "other/example.ts", "different\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "duplicate"], {
+            GIT_COMMITTER_DATE: "2024-01-03T00:00:00Z",
+          });
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const link = { cwd, relativePath: "example.ts", matchPathSuffix: true };
+          const before = yield* driver.getReviewFileAtRef({ ...link, ref: "HEAD@{1704153600}" });
+          assert.deepStrictEqual(
+            [before.ref, before.relativePath, before.contents],
+            [first, "src/example.ts", "original\n"],
+          );
+          assert.isFalse((yield* driver.getReviewFileAtRef({ ...link, ref: "HEAD" })).exists);
+          assert.isFalse(
+            (yield* driver.getReviewFileAtRef({ ...link, ref: "HEAD@{1600000000}" })).exists,
+          );
+          assert.isFalse(
+            (yield* driver.getReviewFileAtRef({ ...link, ref: first, matchPathSuffix: false }))
+              .exists,
+          );
+        }),
+    );
+
     it.effect("pages file history across a rename and reads and blames past revisions", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

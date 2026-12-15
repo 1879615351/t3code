@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import type { IdeHistoryLink } from "./components/ide/ideHistoryLink";
 import { resolveStorage } from "./lib/storage";
 
 export type IdeMode = "chat" | "ide";
@@ -23,6 +24,7 @@ export type IdeTabSpec =
       readonly kind: "file-revision";
       readonly relativePath: string;
       readonly ref: string;
+      readonly history?: IdeHistoryLink;
     }
   /** A null side is a file that does not exist there, such as an added or deleted file. */
   | {
@@ -125,6 +127,14 @@ export const ideRevisionTab = (relativePath: string, ref: string): IdeTabSpec =>
   kind: "file-revision",
   relativePath,
   ref,
+});
+
+export const ideHistoryTab = (history: IdeHistoryLink): IdeTabSpec => ({
+  id: `revision:${JSON.stringify([history.cwd, history.ref, history.path, history.lookup])}`,
+  kind: "file-revision",
+  relativePath: history.path,
+  ref: history.ref,
+  history,
 });
 
 const diffSideKey = (side: IdeDiffSide | null) =>
@@ -396,7 +406,11 @@ export const useIdeWorkspaceStore = create<IdeWorkspaceStore>()(
   ),
 );
 
-type IdeFileOpener = (path: string, line: number | undefined, preview: boolean) => void;
+type IdeFileOpener = (
+  target: string | IdeTabSpec,
+  line: number | undefined,
+  preview: boolean,
+) => void;
 
 // File links route here while a thread shows IDE mode, so chat links open in its editor.
 const ideFileOpeners = new Map<string, IdeFileOpener>();
@@ -412,12 +426,12 @@ export function routeThreadFileOpensToIde(threadKey: string, open: IdeFileOpener
 /** True when the thread's IDE editor took the file open. */
 export function openThreadFileInIde(
   threadKey: string,
-  path: string,
+  target: string | IdeTabSpec,
   line: number | undefined,
   preview: boolean,
 ): boolean {
   const open = ideFileOpeners.get(threadKey);
   if (open === undefined) return false;
-  open(path, line, preview);
+  open(target, line, preview);
   return true;
 }

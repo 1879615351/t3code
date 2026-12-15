@@ -8,6 +8,7 @@ import type {
   LspServerKey,
   VcsStatusResult,
 } from "@t3tools/contracts";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { AsyncResult } from "effect/reactivity";
 import { runAtomCommand, selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
@@ -145,6 +146,7 @@ export interface IdeTabContext {
   readonly lsp: IdeWorkspaceLspState;
   readonly dismissedInstallServers: ReadonlySet<LspServerKey>;
   readonly onDismissInstallBanner: (serverKey: LspServerKey) => void;
+  readonly onOpenPath: (path: string, line: number | undefined, preview: boolean) => void;
   readonly onOpenLocation: (location: LspLocation) => void;
   readonly onShowReferences: (title: string, locations: ReadonlyArray<LspLocation>) => void;
   readonly onOpenCommitDiff: (relativePath: string, commitSha: string) => void;
@@ -175,11 +177,12 @@ function TabLoading() {
   );
 }
 
-function ReadOnlyBanner(props: { readonly children: ReactNode }) {
+function ReadOnlyBanner(props: { readonly children: ReactNode; readonly action?: ReactNode }) {
   return (
     <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/40 px-3 text-3xs text-muted-foreground">
       <LockIcon className="size-3" />
       <span className="min-w-0 truncate">{props.children}</span>
+      {props.action}
     </div>
   );
 }
@@ -1224,10 +1227,14 @@ function IdeReadOnlyTab(props: {
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const path = tab.kind === "external-file" ? tab.path : tab.relativePath;
   const ref = tab.kind === "file-revision" ? tab.ref : null;
+  const history = tab.kind === "file-revision" ? tab.history : undefined;
   const [editorView, setEditorView] = useState<EditorView | null>(null);
-  const [htmlPreviewMode, setHtmlPreviewMode] = useState(() => isIdeHtmlPath(path));
-  const [markdownPreviewMode, setMarkdownPreviewMode] = useState(() => isIdeMarkdownPath(path));
-  const [csvTableMode, setCsvTableMode] = useState(() => isIdeCsvPath(path));
+  // A line citation needs the source editor even for files that normally open in preview.
+  const [htmlPreviewMode, setHtmlPreviewMode] = useState(() => !history && isIdeHtmlPath(path));
+  const [markdownPreviewMode, setMarkdownPreviewMode] = useState(
+    () => !history && isIdeMarkdownPath(path),
+  );
+  const [csvTableMode, setCsvTableMode] = useState(() => !history && isIdeCsvPath(path));
   const isHtml = isIdeHtmlPath(path);
   const isMarkdown = isIdeMarkdownPath(path);
   const isCsv = isIdeCsvPath(path);
@@ -1258,14 +1265,33 @@ function IdeReadOnlyTab(props: {
     shouldReadLocalFallback ? path : null,
     null,
   );
-  const gitFile = ideGitFile(context.cwd, context.gitFolders, path);
+  const gitFile = history ?? ideGitFile(context.cwd, context.gitFolders, path);
   const revision = useIdeFileAtRef(
     context.environmentId,
     gitFile.cwd,
     ref === null ? null : gitFile.path,
     ref,
     context.workspaceRevision,
+    history?.lookup,
   );
+  const revisionLabel = history?.turn
+    ? gt`Turn ${{ count: history.turn }}`
+    : shortRef(revision.ref ?? ref ?? "");
+  const resolvedPath = history ? (revision.relativePath ?? path) : path;
+  const openCurrent = history ? (
+    <Button
+      className="ml-auto shrink-0"
+      size="micro"
+      variant="ghost"
+      onClick={() =>
+        context.onOpenPath(
+          resolveWorkspaceFilePath(resolvedPath, history.cwd),
+          editorView?.state.doc.lineAt(editorView.state.selection.main.head).number,
+          false,
+        )
+      }
+    >{gt`Open current file`}</Button>
+  ) : null;
   const usingLocalFallback =
     shouldReadLocalFallback &&
     (isLocalProxyArtifact || localFallback.contents !== null || localFallback.isPending);
@@ -1273,10 +1299,10 @@ function IdeReadOnlyTab(props: {
     tab.kind === "external-file" ? (usingLocalFallback ? localFallback : external) : revision;
   const effectiveEnvironmentId =
     usingLocalFallback && primaryEnvironmentId ? primaryEnvironmentId : context.environmentId;
-  const effectiveCwd = usingLocalFallback ? parentDir : context.cwd;
+  const effectiveCwd = usingLocalFallback ? parentDir : (history?.cwd ?? context.cwd);
   const reveal = useRevealFor(context.workspaceKey, tab.id, file.refreshing);
   const selectionActions = useSelectionActions(context, () => ({
-    source: ref === null ? { path } : { path, ref },
+    source: ref === null ? { path } : { path: resolvedPath, ref: revision.ref ?? ref },
     contents: file.contents ?? "",
   }));
   const lsp = useIdeLspForFile(
@@ -1302,8 +1328,13 @@ function IdeReadOnlyTab(props: {
         <TabMessage>
           {ref === null ? (
             <T>This file does not exist.</T>
+          ) : history ? (
+            <>
+              <T>The historical file is unavailable or the link matches multiple files.</T>{" "}
+              {openCurrent}
+            </>
           ) : (
-            gt`This file did not exist at ${{ ref: shortRef(ref) }}.`
+            gt`This file did not exist at ${{ ref: revisionLabel }}.`
           )}
         </TabMessage>
       );
@@ -1319,12 +1350,23 @@ function IdeReadOnlyTab(props: {
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ReadOnlyBanner>
-        {ref === null
-          ? usingLocalFallback
-            ? gt`${{ path }} (local · read-only)`
-            : gt`${{ path }} (read-only)`
-          : gt`${{ path }} at ${{ ref: shortRef(ref) }} (read-only)`}
+      <ReadOnlyBanner action={openCurrent}>
+        {history ? (
+          <SharedTooltipTrigger
+            label={resolveWorkspaceFilePath(resolvedPath, history.cwd)}
+            render={<span />}
+          >
+            {gt`${{ path: revisionLabel }} (read-only)`} · {resolvedPath}
+          </SharedTooltipTrigger>
+        ) : ref === null ? (
+          usingLocalFallback ? (
+            gt`${{ path }} (local · read-only)`
+          ) : (
+            gt`${{ path }} (read-only)`
+          )
+        ) : (
+          gt`${{ path }} at ${{ ref: revisionLabel }} (read-only)`
+        )}
       </ReadOnlyBanner>
       {isHtml ? (
         <div className="flex h-7 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-3xs">

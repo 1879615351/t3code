@@ -15,9 +15,12 @@ permissions:
 
 jobs:
   # Retry a missed Mac runner with a push titled "ci(macos-only): <source run id>".
-  # Append " [intel]" to cross-build the arm64 DMG on the Intel pool.
+  # "ci(apple-only): <source run id>" also retries iOS when the mobile workflow is touched.
+  # Append " [intel]" to cross-build on the Intel pool.
   build-bundle:
-    if: ${{ !startsWith(github.event.head_commit.message, 'ci(macos-only):') }}
+    if: >-
+      !startsWith(github.event.head_commit.message, 'ci(macos-only):') &&
+      !startsWith(github.event.head_commit.message, 'ci(apple-only):')
     name: Build JS bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -165,8 +168,10 @@ jobs:
     if: >-
       !cancelled() &&
       ((needs.build-bundle.result == 'success' && needs.build-linux-x64.result == 'success') ||
-       (needs.build-bundle.result == 'skipped' && startsWith(github.event.head_commit.message, 'ci(macos-only):')))
-    runs-on: ${{ startsWith(github.event.head_commit.message, 'ci(macos-only):') && contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-latest' }}
+       (needs.build-bundle.result == 'skipped' &&
+       (startsWith(github.event.head_commit.message, 'ci(macos-only):') ||
+        startsWith(github.event.head_commit.message, 'ci(apple-only):'))))
+    runs-on: ${{ needs.build-bundle.result == 'skipped' && contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-latest' }}
     permissions:
       contents: read
       actions: read
@@ -184,7 +189,7 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
-      - name: Validate source artifacts for macOS-only retry
+      - name: Validate source artifacts for Apple retry
         id: reuse
         if: needs.build-bundle.result == 'skipped'
         shell: bash
@@ -193,16 +198,18 @@ jobs:
         run: |
           set -euo pipefail
           subject="$(git log -1 --format=%s)"
-          pattern='^ci\(macos-only\): ([0-9]+)( \[intel\])?$'
+          pattern='^ci\((macos|apple)-only\): ([0-9]+)( \[intel\])?$'
           [[ "$subject" =~ $pattern ]] || { echo "::error::Expected a source run ID"; exit 1; }
-          run_id="${BASH_REMATCH[1]}"
+          run_id="${BASH_REMATCH[2]}"
           source_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '
             select(.event == "push" and .status == "completed" and .head_branch == "ide-dev" and
                    .head_repository.id == .repository.id and .path == ".github/workflows/build-ide-desktop.yml")
             | .head_sha')"
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a completed ide-dev desktop run"; exit 1; }
           git fetch --no-tags --depth=1 origin "$source_sha"
-          git diff --quiet "$source_sha" HEAD -- . ':(exclude).github/workflows/build-ide-desktop.yml' || {
+          git diff --quiet "$source_sha" HEAD -- . \
+            ':(exclude).github/workflows/build-ide-desktop.yml' \
+            ':(exclude).github/workflows/build-ide-mobile.yml' || {
             echo "::error::Source changed since run $run_id. Run a full build instead."
             exit 1
           }

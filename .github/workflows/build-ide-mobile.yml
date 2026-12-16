@@ -10,7 +10,7 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/actions/setup-ci-deps/**"
-      # Touching this file on ide-dev queues both workflows again if a hosted runner misses a job.
+      # A ci(apple-only) push includes this file to retry just the two Apple packages.
       - ".github/workflows/build-ide-mobile.yml"
   workflow_dispatch:
 
@@ -22,17 +22,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: android
-            os: ubuntu-24.04
-            artifact: android-preview
-          - platform: ios
-            os: macos-latest
-            artifact: ios-preview-ipa
-    name: Build ${{ matrix.artifact }}
-    runs-on: ${{ matrix.os }}
+        platform: ${{ fromJSON(startsWith(github.event.head_commit.message, 'ci(apple-only):') && '["ios"]' || '["android","ios"]') }}
+    name: Build ${{ matrix.platform == 'ios' && 'ios-preview-ipa' || 'android-preview' }}
+    runs-on: >-
+      ${{ matrix.platform == 'android' && 'ubuntu-24.04' ||
+          (startsWith(github.event.head_commit.message, 'ci(apple-only):') && contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-latest') }}
     concurrency:
-      group: build-ide-mobile-${{ matrix.artifact }}-${{ github.ref }}
+      group: build-ide-mobile-${{ matrix.platform == 'ios' && 'ios-preview-ipa' || 'android-preview' }}-${{ github.ref }}
       cancel-in-progress: false
     timeout-minutes: 90
     env:
@@ -163,7 +159,7 @@ jobs:
       - name: Upload preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ matrix.platform == 'ios' && 'ios-preview-ipa' || 'android-preview' }}
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           compression-level: 0
